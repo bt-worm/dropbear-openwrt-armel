@@ -133,6 +133,7 @@ jobs:
                 -exec sed -i \
                   -e "s|http://deb.debian.org/debian-security|http://archive.debian.org/debian-security|g" \
                   -e "s|https://deb.debian.org/debian-security|http://archive.debian.org/debian-security|g" {} +
+              export FORCE_UNSAFE_CONFIGURE=1
               apt-get -o Acquire::Check-Valid-Until=false update
               apt-get install -y --no-install-recommends \
                 build-essential bison flex gawk gettext texinfo patch perl \
