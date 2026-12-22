@@ -38,7 +38,7 @@ workflow 会先下载 Bootlin 的 `armv5-eabi` glibc 预编译工具链，并校
 
 `armv5-eabi--glibc--stable-2020.02-2` 使用 glibc 2.30、GCC 8.4.0、binutils 2.32 和 Linux 4.4.215 内核头；内核头低于目标内核 4.19.183，向后兼容。该页面没有直接标明浮点 ABI 和 `ld-linux.so.3`，因此仍由 `scripts/verify-toolchain.sh` 实际编译链接检查。
 
-Bootlin 工具链下载、解压或验证失败时，workflow 自动回退到 Buildroot `2020.02.12`，按 `ci/buildroot-armel.config` 构建 ARMv5TE 软浮点、glibc 2.30、4.19 内核头的工具链，并缓存编译结果。回退工具链同样必须通过 `scripts/verify-toolchain.sh`。
+Bootlin 工具链下载、解压或验证失败时，workflow 自动回退到 Buildroot `2020.02.12`，按 `ci/buildroot-armel.config` 构建 ARMv5TE 软浮点、glibc 2.30、4.19 内核头的工具链，并缓存编译结果。回退工具链在 Debian bullseye（glibc 2.31）容器中构建，避免旧 Buildroot 的 host 工具与 runner 的新 glibc 冲突。回退工具链同样必须通过 `scripts/verify-toolchain.sh`。手动触发 workflow 时可将 `force_buildroot` 设为 true，专门验证回退路径。
 
 固定上游源码版本：
 

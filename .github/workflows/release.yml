@@ -5,6 +5,12 @@ on:
     tags:
       - "v*"
   workflow_dispatch:
+    inputs:
+      force_buildroot:
+        description: "Skip Bootlin and test the Buildroot fallback toolchain"
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -44,6 +50,7 @@ jobs:
 
       - name: Try Bootlin prebuilt toolchain
         id: bootlin
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.force_buildroot != true }}
         continue-on-error: true
         run: |
           set -euo pipefail
@@ -82,15 +89,6 @@ jobs:
           } >> "$GITHUB_ENV"
           echo "Using verified Bootlin toolchain: ${cross} (${host})"
 
-      - name: Install Buildroot host dependencies
-        if: steps.bootlin.outcome != 'success'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            build-essential bison flex gawk gettext texinfo patch \
-            libncurses-dev libssl-dev libgmp-dev libmpfr-dev libmpc-dev \
-            unzip rsync bc cpio file wget bzip2 gzip
-
       - name: Restore fallback Buildroot toolchain cache
         id: buildroot_cache
         if: steps.bootlin.outcome != 'success'
@@ -112,14 +110,38 @@ jobs:
         if: steps.bootlin.outcome != 'success' && steps.buildroot_cache.outputs.cache-hit != 'true'
         run: |
           set -euo pipefail
-          make -C src/buildroot \
-            O="$PWD/buildroot-output" \
-            BR2_DEFCONFIG="$PWD/ci/buildroot-armel.config" \
-            defconfig
-          make -C src/buildroot \
-            O="$PWD/buildroot-output" \
-            -j"$(nproc)" \
-            toolchain
+          command -v docker >/dev/null 2>&1 || {
+            echo "docker is required for the Buildroot fallback toolchain" >&2
+            exit 1
+          }
+          # Buildroot 2020.02 host tools (notably host-m4 1.4.18) do not
+          # compile against glibc 2.34+ on the runner. Build inside Debian
+          # bullseye (glibc 2.31), mounting the workspace at the identical
+          # absolute path so the generated toolchain remains relocatable.
+          docker run --rm \
+            -v "$PWD:$PWD" \
+            -w "$PWD" \
+            -e HOST_UID="$(id -u)" \
+            -e HOST_GID="$(id -g)" \
+            debian:bullseye \
+            bash -euo pipefail -c '
+              export DEBIAN_FRONTEND=noninteractive
+              apt-get update
+              apt-get install -y --no-install-recommends \
+                build-essential bison flex gawk gettext texinfo patch perl \
+                libncurses-dev libssl-dev libgmp-dev libmpfr-dev libmpc-dev \
+                unzip rsync bc cpio file wget curl ca-certificates bzip2 \
+                xz-utils gzip
+              make -C src/buildroot \
+                O="$PWD/buildroot-output" \
+                BR2_DEFCONFIG="$PWD/ci/buildroot-armel.config" \
+                defconfig
+              make -C src/buildroot \
+                O="$PWD/buildroot-output" \
+                -j"$(nproc)" \
+                toolchain
+              chown -R "${HOST_UID}:${HOST_GID}" buildroot-output
+            '
 
       - name: Verify and select fallback Buildroot toolchain
         if: steps.bootlin.outcome != 'success'
