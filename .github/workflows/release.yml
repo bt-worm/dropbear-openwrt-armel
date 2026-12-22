@@ -131,8 +131,8 @@ jobs:
               # present in the base image.
               find /etc/apt -type f \( -name "*.list" -o -name "*.sources" \) \
                 -exec sed -i \
-                  -e "s|http://deb.debian.org/debian-security|https://archive.debian.org/debian-security|g" \
-                  -e "s|https://deb.debian.org/debian-security|https://archive.debian.org/debian-security|g" {} +
+                  -e "s|http://deb.debian.org/debian-security|http://archive.debian.org/debian-security|g" \
+                  -e "s|https://deb.debian.org/debian-security|http://archive.debian.org/debian-security|g" {} +
               apt-get -o Acquire::Check-Valid-Until=false update
               apt-get install -y --no-install-recommends \
                 build-essential bison flex gawk gettext texinfo patch perl \
