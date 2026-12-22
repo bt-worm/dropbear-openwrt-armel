@@ -1,0 +1,11 @@
+#!/bin/sh
+
+# Offline image builds should not touch the build host. Host keys are generated
+# by /etc/init.d/dropbear on first start, or manually as documented in README.
+if [ -n "${IPKG_INSTROOT:-}" ]; then
+    exit 0
+fi
+
+mkdir -p /etc/dropbear
+chmod 700 /etc/dropbear
+exit 0

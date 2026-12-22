@@ -1,0 +1,239 @@
+name: Build and release Dropbear
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  DROPBEAR_VERSION: "2026.95"
+  PKG_RELEASE: "1"
+  PACKAGE_ARCH: "armel"
+  DROPBEAR_COMMIT: "c83774d6d8271172def0d430af521b4605133e0d"
+  BUILDROOT_COMMIT: "1a6bd98fa87996f50f42a27857a9e9f029cc83e0"
+  ZLIB_COMMIT: "04f42ceca40f73e2978b50e93806c2a18c1281fc"
+  BOOTLIN_TOOLCHAIN_URL: "https://toolchains.bootlin.com/downloads/releases/toolchains/armv5-eabi/tarballs/armv5-eabi--glibc--stable-2020.02-2.tar.bz2"
+  BOOTLIN_TOOLCHAIN_SHA256: "7b44228c3ffdc36efb961408740b0d928eab31dc4e50b1186298b857bb56d454"
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 120
+    steps:
+      - name: Checkout package repository
+        uses: actions/checkout@v4
+
+      - name: Validate release tag
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          set -euo pipefail
+          expected="v${DROPBEAR_VERSION}-${PKG_RELEASE}"
+          if [ "${GITHUB_REF_NAME}" != "$expected" ]; then
+            echo "::error::Tag must be ${expected}, got ${GITHUB_REF_NAME}"
+            exit 1
+          fi
+
+      - name: Set SOURCE_DATE_EPOCH
+        run: |
+          epoch="$(git log -1 --format=%ct)"
+          echo "SOURCE_DATE_EPOCH=${epoch}" >> "$GITHUB_ENV"
+
+      - name: Try Bootlin prebuilt toolchain
+        id: bootlin
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          dest="${RUNNER_TEMP}/bootlin-toolchain"
+          rm -rf "$dest"
+          mkdir -p "$dest/root"
+          archive="$dest/toolchain.tar.bz2"
+
+          curl -fsSL --retry 3 --retry-delay 5 -o "$archive" "$BOOTLIN_TOOLCHAIN_URL"
+          printf '%s  %s\n' "$BOOTLIN_TOOLCHAIN_SHA256" "$archive" | sha256sum -c -
+
+          tar -xjf "$archive" -C "$dest/root"
+          gcc_bin="$(find -L "$dest/root" -path '*/bin/*-gcc' -type f -perm -u+x -print -quit)"
+          if [ -z "$gcc_bin" ]; then
+            echo "Bootlin toolchain has no cross gcc" >&2
+            exit 1
+          fi
+
+          cross="${gcc_bin%gcc}"
+          sysroot="$("${cross}gcc" -print-sysroot || true)"
+          if [ -z "$sysroot" ] || [ ! -d "$sysroot" ]; then
+            sysroot="$(find -L "$dest/root" -type d -name sysroot -print -quit)"
+          fi
+          if [ -z "$sysroot" ] || [ ! -d "$sysroot" ]; then
+            echo "Bootlin toolchain has no sysroot" >&2
+            exit 1
+          fi
+
+          "$GITHUB_WORKSPACE/scripts/verify-toolchain.sh" "$cross" "$sysroot"
+          host="$("${cross}gcc" -dumpmachine)"
+
+          {
+            echo "CROSS_COMPILE=${cross}"
+            echo "CROSS_HOST=${host}"
+            echo "SYSROOT=${sysroot}"
+          } >> "$GITHUB_ENV"
+          echo "Using verified Bootlin toolchain: ${cross} (${host})"
+
+      - name: Install Buildroot host dependencies
+        if: steps.bootlin.outcome != 'success'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential bison flex gawk gettext texinfo patch \
+            libncurses-dev libssl-dev libgmp-dev libmpfr-dev libmpc-dev \
+            unzip rsync bc cpio file wget bzip2 gzip
+
+      - name: Restore fallback Buildroot toolchain cache
+        id: buildroot_cache
+        if: steps.bootlin.outcome != 'success'
+        uses: actions/cache@v4
+        with:
+          path: buildroot-output/host
+          key: buildroot-${{ env.BUILDROOT_COMMIT }}-${{ hashFiles('ci/buildroot-armel.config') }}
+
+      - name: Checkout fallback Buildroot source
+        if: steps.bootlin.outcome != 'success' && steps.buildroot_cache.outputs.cache-hit != 'true'
+        uses: actions/checkout@v4
+        with:
+          repository: buildroot/buildroot
+          ref: ${{ env.BUILDROOT_COMMIT }}
+          path: src/buildroot
+          fetch-depth: 1
+
+      - name: Build fallback Buildroot toolchain
+        if: steps.bootlin.outcome != 'success' && steps.buildroot_cache.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          make -C src/buildroot \
+            O="$PWD/buildroot-output" \
+            BR2_DEFCONFIG="$PWD/ci/buildroot-armel.config" \
+            defconfig
+          make -C src/buildroot \
+            O="$PWD/buildroot-output" \
+            -j"$(nproc)" \
+            toolchain
+
+      - name: Verify and select fallback Buildroot toolchain
+        if: steps.bootlin.outcome != 'success'
+        run: |
+          set -euo pipefail
+          cross="$PWD/buildroot-output/host/bin/arm-buildroot-linux-gnueabi-"
+          sysroot="$PWD/buildroot-output/host/arm-buildroot-linux-gnueabi/sysroot"
+          "$GITHUB_WORKSPACE/scripts/verify-toolchain.sh" "$cross" "$sysroot"
+          host="$("${cross}gcc" -dumpmachine)"
+          {
+            echo "CROSS_COMPILE=${cross}"
+            echo "CROSS_HOST=${host}"
+            echo "SYSROOT=${sysroot}"
+          } >> "$GITHUB_ENV"
+          echo "Using verified fallback Buildroot toolchain: ${cross} (${host})"
+
+      - name: Checkout Dropbear source
+        uses: actions/checkout@v4
+        with:
+          repository: mkj/dropbear
+          ref: ${{ env.DROPBEAR_COMMIT }}
+          path: src/dropbear
+          fetch-depth: 1
+
+      - name: Checkout zlib source
+        uses: actions/checkout@v4
+        with:
+          repository: madler/zlib
+          ref: ${{ env.ZLIB_COMMIT }}
+          path: src/zlib
+          fetch-depth: 1
+
+      - name: Build Dropbear and stage files
+        env:
+          BUILD_DIR: ${{ github.workspace }}/build
+          PKG_ROOT: ${{ github.workspace }}/build/rootfs
+          DROPBEAR_SRC: ${{ github.workspace }}/src/dropbear
+          ZLIB_SRC: ${{ github.workspace }}/src/zlib
+        run: scripts/build.sh
+
+      - name: Check binary and staged files
+        env:
+          BUILD_DIR: ${{ github.workspace }}/build
+          PKG_ROOT: ${{ github.workspace }}/build/rootfs
+          ZLIB_STAGE: ${{ github.workspace }}/build/zlib-root
+        run: scripts/check.sh
+
+      - name: Create ipk and package index
+        env:
+          PKG_ROOT: ${{ github.workspace }}/build/rootfs
+          DIST_DIR: ${{ github.workspace }}/dist
+          MAINTAINER: ${{ github.repository_owner }}
+        run: scripts/make-ipk.sh
+
+      - name: Upload package artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: dropbear-ipk
+          path: dist/
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    steps:
+      - name: Download package artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: dropbear-ipk
+          path: dist
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          tag="${GITHUB_REF_NAME}"
+          expected="v${DROPBEAR_VERSION}-${PKG_RELEASE}"
+          if [ "$tag" != "$expected" ]; then
+            echo "::error::Tag must be ${expected}, got ${tag}"
+            exit 1
+          fi
+
+          ipk="dropbear_${DROPBEAR_VERSION}-${PKG_RELEASE}_${PACKAGE_ARCH}.ipk"
+          cat > release-notes.md <<EOF
+          Dropbear ${DROPBEAR_VERSION}-${PKG_RELEASE} for 32-bit ARM EABI5 soft-float.
+
+          - glibc 2.30 (dynamic): \`libc.so.6\`, \`libcrypt.so.1\`
+          - zlib 1.2.13 (dynamic): \`libz.so.1\`
+          - OpenWrt ipk architecture: \`${PACKAGE_ARCH}\`
+
+          Install the downloaded package in the target container:
+
+          \`\`\`sh
+          grep ' ${ipk}$' SHA256SUMS | sha256sum -c -
+          opkg install ./${ipk}
+          \`\`\`
+
+          The service is not started automatically. Verify with \`/usr/sbin/dropbear -V\`
+          and start it on a test port before enabling it on port 22.
+          EOF
+
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" dist/* --clobber
+            gh release edit "$tag" \
+              --title "Dropbear ${DROPBEAR_VERSION}-${PKG_RELEASE}" \
+              --notes-file release-notes.md
+          else
+            gh release create "$tag" dist/* \
+              --verify-tag \
+              --title "Dropbear ${DROPBEAR_VERSION}-${PKG_RELEASE}" \
+              --notes-file release-notes.md
+          fi

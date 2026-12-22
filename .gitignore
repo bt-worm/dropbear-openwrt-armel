@@ -1,0 +1,6 @@
+/build/
+/dist/
+/buildroot-output/
+/src/
+__pycache__/
+.zcode/

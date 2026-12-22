@@ -1,0 +1,177 @@
+#!/usr/bin/env python3
+"""Validate the generated legacy ipk container without external ar/tar tools."""
+
+import io
+import os
+import sys
+import tarfile
+
+
+def fail(message):
+    print(f"verify_ipk.py: {message}", file=sys.stderr)
+    raise SystemExit(1)
+
+
+def read_ar(path):
+    with open(path, "rb") as handle:
+        data = handle.read()
+    if not data.startswith(b"!<arch>\n"):
+        fail("missing ar magic")
+    members = []
+    offset = 8
+    while offset < len(data):
+        if offset + 60 > len(data):
+            fail("truncated ar header")
+        header = data[offset:offset + 60]
+        if header[58:60] != b"`\n":
+            fail("invalid ar header terminator")
+        name = header[:16].decode("ascii").rstrip()
+        if name.endswith("/"):
+            name = name[:-1]
+        try:
+            size = int(header[48:58].decode("ascii").strip())
+        except ValueError:
+            fail("invalid ar member size")
+        offset += 60
+        if offset + size > len(data):
+            fail(f"truncated ar member: {name}")
+        payload = data[offset:offset + size]
+        offset += size + (size % 2)
+        if offset > len(data):
+            fail("truncated ar padding")
+        members.append((name, payload))
+    return members
+
+
+def normalize_member_name(name):
+    if name.startswith("/") or name.startswith("../"):
+        fail(f"unsafe archive path: {name}")
+    normalized = name
+    while normalized.startswith("./"):
+        normalized = normalized[2:]
+    normalized = normalized.rstrip("/")
+    if not normalized or ".." in normalized.split("/"):
+        fail(f"unsafe archive path: {name}")
+    return normalized
+
+
+def read_tar_gz(payload, label):
+    try:
+        archive = tarfile.open(fileobj=io.BytesIO(payload), mode="r:gz")
+    except (tarfile.TarError, OSError) as exc:
+        fail(f"{label} is not a valid gzip tar: {exc}")
+    with archive:
+        result = {}
+        for info in archive.getmembers():
+            name = normalize_member_name(info.name)
+            if name in result:
+                fail(f"duplicate {label} entry: {name}")
+            payload_bytes = None
+            if info.isfile():
+                handle = archive.extractfile(info)
+                payload_bytes = handle.read() if handle is not None else None
+            result[name] = (info, payload_bytes)
+        return result
+
+
+def read_text(members, name, label):
+    if name not in members:
+        fail(f"missing {label} file: {name}")
+    info, data = members[name]
+    if not info.isfile() or data is None:
+        fail(f"{label} entry is not a regular file: {name}")
+    return data.decode("utf-8", errors="replace")
+
+
+def main():
+    if len(sys.argv) != 4:
+        fail("usage: verify_ipk.py <ipk> <expected-arch> <expected-version>")
+    ipk_path, expected_arch, expected_version = sys.argv[1:]
+
+    members = read_ar(ipk_path)
+    names = [name for name, _ in members]
+    expected_names = ["debian-binary", "control.tar.gz", "data.tar.gz"]
+    if names != expected_names:
+        fail(f"unexpected ar members: {names}")
+
+    member_map = dict(members)
+    if member_map["debian-binary"] != b"2.0\n":
+        fail("debian-binary does not contain '2.0\\n'")
+
+    control = read_tar_gz(member_map["control.tar.gz"], "control.tar.gz")
+    control_text = read_text(control, "control", "control")
+    fields = {}
+    for line in control_text.splitlines():
+        if not line or line[0] in " \t":
+            continue
+        if ":" not in line:
+            fail(f"malformed control line: {line}")
+        key, value = line.split(":", 1)
+        fields[key] = value.strip()
+
+    if fields.get("Package") != "dropbear":
+        fail("control Package is not dropbear")
+    if fields.get("Architecture") != expected_arch:
+        fail(f"control Architecture is not {expected_arch}")
+    if fields.get("Version") != expected_version:
+        fail(f"control Version is not {expected_version}")
+    if fields.get("Depends") != "zlib":
+        fail("control Depends is not zlib")
+    if fields.get("Section") != "net":
+        fail("control Section is not net")
+
+    conffiles = read_text(control, "conffiles", "control")
+    if conffiles.splitlines() != ["/etc/config/dropbear"]:
+        fail("unexpected conffiles content")
+    postinst_info, _ = control["postinst"]
+    if not (postinst_info.mode & 0o111):
+        fail("control postinst is not executable")
+
+    data = read_tar_gz(member_map["data.tar.gz"], "data.tar.gz")
+
+    required_executables = [
+        "usr/sbin/dropbear",
+        "etc/init.d/dropbear",
+    ]
+    for name in required_executables:
+        if name not in data:
+            fail(f"missing data file: {name}")
+        info, _ = data[name]
+        if not info.isfile() or not (info.mode & 0o111):
+            fail(f"data file is not executable: {name}")
+
+    required_files = [
+        "etc/config/dropbear",
+        "lib/upgrade/keep.d/dropbear",
+    ]
+    for name in required_files:
+        if name not in data or not data[name][0].isfile():
+            fail(f"missing data file: {name}")
+
+    expected_links = {
+        "usr/bin/dbclient": "../sbin/dropbear",
+        "usr/bin/dropbearkey": "../sbin/dropbear",
+    }
+    for name, target in expected_links.items():
+        if name not in data:
+            fail(f"missing symlink: {name}")
+        info, _ = data[name]
+        if not info.issym() or info.linkname != target:
+            fail(f"wrong symlink target for {name}")
+
+    if "etc/dropbear" not in data:
+        fail("missing etc/dropbear directory")
+    key_dir_info, _ = data["etc/dropbear"]
+    if not key_dir_info.isdir() or (key_dir_info.mode & 0o777) != 0o700:
+        fail("etc/dropbear must be a 0700 directory")
+
+    for name in data:
+        base = os.path.basename(name)
+        if base.startswith("libz.so") or base.startswith("libc.so") or base.startswith("ld-linux"):
+            fail(f"runtime library unexpectedly bundled: {name}")
+
+    print(f"IPK verified: {os.path.basename(ipk_path)} ({expected_arch}, {expected_version})")
+
+
+if __name__ == "__main__":
+    main()
