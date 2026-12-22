@@ -68,6 +68,7 @@ rm -rf "$db_work/.git"
         --host="$cross_host" \
         --prefix=/usr \
         --disable-pam \
+        --disable-openpty \
         --enable-bundled-libtom \
         --enable-syslog \
         --disable-lastlog \

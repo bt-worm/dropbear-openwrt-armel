@@ -64,7 +64,7 @@ done
 while IFS= read -r lib; do
     [ -n "$lib" ] || continue
     case "$lib" in
-        libc.so.6|libcrypt.so.1|libz.so.1)
+        ld-linux.so.3|libc.so.6|libcrypt.so.1|libz.so.1)
             ;;
         *)
             fail "unexpected shared library dependency: $lib"
