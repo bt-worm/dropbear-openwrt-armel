@@ -126,6 +126,10 @@ jobs:
             debian:bullseye \
             bash -euo pipefail -c '
               export DEBIAN_FRONTEND=noninteractive
+              # bullseye-security has been retired; the bullseye main archive
+              # still provides a consistent set of build dependencies.
+              find /etc/apt -type f \( -name "*.list" -o -name "*.sources" \) \
+                -exec sed -i "/bullseye-security/d" {} +
               apt-get update
               apt-get install -y --no-install-recommends \
                 build-essential bison flex gawk gettext texinfo patch perl \
