@@ -74,6 +74,7 @@ if [ -z "$glibc_version" ]; then
         head -n 1 |
         awk '{print $3}' || true)"
 fi
+glibc_version="$(printf '%s' "$glibc_version" | sed 's/\.*$//')"
 [ "$glibc_version" = "2.30" ] ||
     fail "toolchain glibc is '${glibc_version:-unknown}', required 2.30"
 
