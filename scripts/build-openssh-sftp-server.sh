@@ -71,8 +71,8 @@ ln -s ../lib/sftp-server "$pkg_root/usr/libexec/sftp-server"
 # Keep the staged tree free of runtime libraries.
 if find "$pkg_root" \( -name 'libz.so*' -o -name 'libc.so*' -o -name 'libm.so*' \
     -o -name 'libpthread.so*' -o -name 'librt.so*' -o -name 'libdl.so*' \
-    -o -name 'libutil.so*' -o -name 'libcrypto.so*' -o -name 'libssl.so*' \
-    -o -name 'libpam.so*' -o -name 'ld-linux*' \) -print -quit | grep -q .; then
+    -o -name 'libutil.so*' -o -name 'libresolv.so*' -o -name 'libcrypto.so*' \
+    -o -name 'libssl.so*' -o -name 'libpam.so*' -o -name 'ld-linux*' \) -print -quit | grep -q .; then
     die "runtime library unexpectedly present in staged package"
 fi
 
