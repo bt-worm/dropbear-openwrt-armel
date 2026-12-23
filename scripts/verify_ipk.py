@@ -109,7 +109,8 @@ def check_no_runtime_libs(data):
     for name in data:
         base = os.path.basename(name)
         if base.startswith(("libz.so", "libc.so", "libm.so", "libpthread.so",
-                            "librt.so", "ld-linux")):
+                            "librt.so", "libcrypto.so", "libssl.so", "libpam.so",
+                            "ld-linux")):
             fail(f"runtime library unexpectedly bundled: {name}")
 
 
@@ -177,6 +178,28 @@ def verify_rtp2httpd(control, fields, data):
     )
 
 
+def verify_openssh_sftp_server(control, fields, data):
+    if fields.get("Package") != "openssh-sftp-server":
+        fail("control Package is not openssh-sftp-server")
+    if fields.get("Depends"):
+        fail("control Depends must be empty")
+    if fields.get("License") != "BSD-2-Clause BSD-3-Clause ISC":
+        fail("control License is not BSD-2-Clause BSD-3-Clause ISC")
+    if "conffiles" in control:
+        fail("openssh-sftp-server must not contain conffiles")
+    if "postinst" in control:
+        fail("openssh-sftp-server must not contain postinst")
+
+    check_required_data(data, ["usr/lib/sftp-server"], [])
+
+    link = "usr/libexec/sftp-server"
+    if link not in data:
+        fail(f"missing symlink: {link}")
+    info, _ = data[link]
+    if not info.issym() or info.linkname != "../lib/sftp-server":
+        fail("wrong symlink target for usr/libexec/sftp-server")
+
+
 def main():
     if len(sys.argv) not in (4, 5):
         fail("usage: verify_ipk.py <ipk> <expected-arch> <expected-version> [profile]")
@@ -211,6 +234,8 @@ def main():
         verify_dropbear(control, fields, data)
     elif profile == "rtp2httpd":
         verify_rtp2httpd(control, fields, data)
+    elif profile == "openssh-sftp-server":
+        verify_openssh_sftp_server(control, fields, data)
     else:
         fail(f"unknown package profile: {profile}")
 

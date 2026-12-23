@@ -1,0 +1,290 @@
+name: Build and release openssh-sftp-server
+
+on:
+  push:
+    tags:
+      - "openssh-sftp-server-v*"
+  workflow_dispatch:
+    inputs:
+      force_buildroot:
+        description: "Skip Bootlin and test the Buildroot fallback toolchain"
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+env:
+  OPENSSH_VERSION: "10.6p2"
+  PKG_RELEASE: "1"
+  PACKAGE_ARCH: "armel"
+  OPENSSH_TARBALL_URL: "https://cdn.openbsd.org/pub/OpenBSD/OpenSSH/portable/openssh-10.6p2.tar.gz"
+  OPENSSH_TARBALL_SHA256: "9ae44872090cf2f06b3cf9ff147e7f16f309671340763ed2f99248398ae29d5b"
+  BUILDROOT_COMMIT: "1a6bd98fa87996f50f42a27857a9e9f029cc83e0"
+  FALLBACK_TOOLCHAIN_REV: "1"
+  BOOTLIN_TOOLCHAIN_URL: "https://toolchains.bootlin.com/downloads/releases/toolchains/armv5-eabi/tarballs/armv5-eabi--glibc--stable-2020.02-2.tar.bz2"
+  BOOTLIN_TOOLCHAIN_SHA256: "7b44228c3ffdc36efb961408740b0d928eab31dc4e50b1186298b857bb56d454"
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 120
+    steps:
+      - name: Checkout package repository
+        uses: actions/checkout@v4
+
+      - name: Validate release tag
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          set -euo pipefail
+          expected="openssh-sftp-server-v${OPENSSH_VERSION}-${PKG_RELEASE}"
+          if [ "${GITHUB_REF_NAME}" != "$expected" ]; then
+            echo "::error::Tag must be ${expected}, got ${GITHUB_REF_NAME}"
+            exit 1
+          fi
+
+      - name: Set SOURCE_DATE_EPOCH
+        run: |
+          epoch="$(git log -1 --format=%ct)"
+          echo "SOURCE_DATE_EPOCH=${epoch}" >> "$GITHUB_ENV"
+
+      - name: Download OpenSSH source
+        run: |
+          set -euo pipefail
+          dest="${RUNNER_TEMP}/openssh-source"
+          rm -rf "$dest"
+          mkdir -p "$dest" src
+          archive="$dest/openssh.tar.gz"
+          curl -fsSL --retry 3 --retry-delay 5 -o "$archive" "$OPENSSH_TARBALL_URL"
+          printf '%s  %s\n' "$OPENSSH_TARBALL_SHA256" "$archive" | sha256sum -c -
+          tar -xzf "$archive" -C src
+          if [ ! -f "src/openssh-${OPENSSH_VERSION}/configure" ]; then
+            echo "OpenSSH source tarball has no generated configure script" >&2
+            exit 1
+          fi
+
+      - name: Try Bootlin prebuilt toolchain
+        id: bootlin
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.force_buildroot != true }}
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          dest="${RUNNER_TEMP}/bootlin-toolchain"
+          rm -rf "$dest"
+          mkdir -p "$dest/root"
+          archive="$dest/toolchain.tar.bz2"
+
+          curl -fsSL --retry 3 --retry-delay 5 -o "$archive" "$BOOTLIN_TOOLCHAIN_URL"
+          printf '%s  %s\n' "$BOOTLIN_TOOLCHAIN_SHA256" "$archive" | sha256sum -c -
+
+          tar -xjf "$archive" -C "$dest/root"
+          gcc_bin="$(find -L "$dest/root" -path '*/bin/*-gcc' -type f -perm -u+x -print -quit)"
+          if [ -z "$gcc_bin" ]; then
+            echo "Bootlin toolchain has no cross gcc" >&2
+            exit 1
+          fi
+
+          cross="${gcc_bin%gcc}"
+          sysroot="$("${cross}gcc" -print-sysroot || true)"
+          if [ -z "$sysroot" ] || [ ! -d "$sysroot" ]; then
+            sysroot="$(find -L "$dest/root" -type d -name sysroot -print -quit)"
+          fi
+          if [ -z "$sysroot" ] || [ ! -d "$sysroot" ]; then
+            echo "Bootlin toolchain has no sysroot" >&2
+            exit 1
+          fi
+
+          "$GITHUB_WORKSPACE/scripts/verify-toolchain.sh" "$cross" "$sysroot"
+          host="$("${cross}gcc" -dumpmachine)"
+
+          {
+            echo "CROSS_COMPILE=${cross}"
+            echo "CROSS_HOST=${host}"
+            echo "SYSROOT=${sysroot}"
+          } >> "$GITHUB_ENV"
+          echo "Using verified Bootlin toolchain: ${cross} (${host})"
+
+      - name: Try building with Bootlin toolchain
+        id: build_bootlin
+        if: steps.bootlin.outcome == 'success'
+        continue-on-error: true
+        env:
+          BUILD_DIR: ${{ github.workspace }}/build
+          PKG_ROOT: ${{ github.workspace }}/build/openssh-sftp-server-rootfs
+          OPENSSH_SRC: ${{ github.workspace }}/src/openssh-${{ env.OPENSSH_VERSION }}
+          OPENSSH_VERSION: ${{ env.OPENSSH_VERSION }}
+        run: scripts/build-openssh-sftp-server.sh
+
+      - name: Restore fallback Buildroot toolchain cache
+        id: buildroot_cache
+        if: steps.bootlin.outcome != 'success' || steps.build_bootlin.outcome != 'success'
+        uses: actions/cache@v4
+        with:
+          path: buildroot-output/host
+          key: buildroot-${{ env.BUILDROOT_COMMIT }}-${{ env.FALLBACK_TOOLCHAIN_REV }}-${{ hashFiles('ci/buildroot-armel.config') }}
+
+      - name: Checkout fallback Buildroot source
+        if: (steps.bootlin.outcome != 'success' || steps.build_bootlin.outcome != 'success') && steps.buildroot_cache.outputs.cache-hit != 'true'
+        uses: actions/checkout@v4
+        with:
+          repository: buildroot/buildroot
+          ref: ${{ env.BUILDROOT_COMMIT }}
+          path: src/buildroot
+          fetch-depth: 1
+
+      - name: Build fallback Buildroot toolchain
+        if: (steps.bootlin.outcome != 'success' || steps.build_bootlin.outcome != 'success') && steps.buildroot_cache.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          command -v docker >/dev/null 2>&1 || {
+            echo "docker is required for the Buildroot fallback toolchain" >&2
+            exit 1
+          }
+          docker run --rm \
+            -v "$PWD:$PWD" \
+            -w "$PWD" \
+            -e HOST_UID="$(id -u)" \
+            -e HOST_GID="$(id -g)" \
+            debian:bullseye \
+            bash -euo pipefail -c '
+              export DEBIAN_FRONTEND=noninteractive
+              find /etc/apt -type f \( -name "*.list" -o -name "*.sources" \) \
+                -exec sed -i \
+                  -e "s|https\?://deb\.debian\.org/|http://archive.debian.org/|g" {} +
+              export FORCE_UNSAFE_CONFIGURE=1
+              apt-get -o Acquire::Check-Valid-Until=false update
+              apt-get install -y --no-install-recommends \
+                build-essential bison flex gawk gettext texinfo patch perl python3 \
+                libncurses-dev libssl-dev libgmp-dev libmpfr-dev libmpc-dev \
+                unzip rsync bc cpio file wget curl ca-certificates bzip2 \
+                xz-utils gzip
+              make -C src/buildroot \
+                O="$PWD/buildroot-output" \
+                BR2_DEFCONFIG="$PWD/ci/buildroot-armel.config" \
+                defconfig
+              make -C src/buildroot \
+                O="$PWD/buildroot-output" \
+                -j"$(nproc)" \
+                toolchain
+              chown -R "${HOST_UID}:${HOST_GID}" buildroot-output
+            '
+
+      - name: Verify and select fallback Buildroot toolchain
+        if: steps.bootlin.outcome != 'success' || steps.build_bootlin.outcome != 'success'
+        run: |
+          set -euo pipefail
+          gcc_bin="$(find -L "$PWD/buildroot-output/host/bin" -maxdepth 1 -type f \
+            -name '*-gcc' -perm -u+x -print -quit)"
+          if [ -z "$gcc_bin" ]; then
+            echo "Fallback toolchain has no cross gcc" >&2
+            exit 1
+          fi
+          cross="${gcc_bin%gcc}"
+
+          sysroot="$("${cross}gcc" -print-sysroot || true)"
+          if [ -z "$sysroot" ] || [ ! -d "$sysroot" ]; then
+            sysroot="$(find -L "$PWD/buildroot-output/host" -type d -name sysroot -print -quit)"
+          fi
+          if [ -z "$sysroot" ] || [ ! -d "$sysroot" ]; then
+            echo "Fallback toolchain has no sysroot" >&2
+            exit 1
+          fi
+
+          "$GITHUB_WORKSPACE/scripts/verify-toolchain.sh" "$cross" "$sysroot"
+          host="$("${cross}gcc" -dumpmachine)"
+          {
+            echo "CROSS_COMPILE=${cross}"
+            echo "CROSS_HOST=${host}"
+            echo "SYSROOT=${sysroot}"
+          } >> "$GITHUB_ENV"
+          echo "Using verified fallback Buildroot toolchain: ${cross} (${host})"
+
+      - name: Build openssh-sftp-server with fallback toolchain
+        if: steps.bootlin.outcome != 'success' || steps.build_bootlin.outcome != 'success'
+        env:
+          BUILD_DIR: ${{ github.workspace }}/build
+          PKG_ROOT: ${{ github.workspace }}/build/openssh-sftp-server-rootfs
+          OPENSSH_SRC: ${{ github.workspace }}/src/openssh-${{ env.OPENSSH_VERSION }}
+          OPENSSH_VERSION: ${{ env.OPENSSH_VERSION }}
+        run: scripts/build-openssh-sftp-server.sh
+
+      - name: Check binary and staged files
+        env:
+          BUILD_DIR: ${{ github.workspace }}/build
+          PKG_ROOT: ${{ github.workspace }}/build/openssh-sftp-server-rootfs
+        run: scripts/check-openssh-sftp-server.sh
+
+      - name: Create ipk and package index
+        env:
+          PKG_ROOT: ${{ github.workspace }}/build/openssh-sftp-server-rootfs
+          DIST_DIR: ${{ github.workspace }}/dist
+          OPENSSH_VERSION: ${{ env.OPENSSH_VERSION }}
+          MAINTAINER: ${{ github.repository_owner }}
+        run: scripts/make-ipk-openssh-sftp-server.sh
+
+      - name: Upload package artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: openssh-sftp-server-ipk
+          path: dist/
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/openssh-sftp-server-v')
+    needs: build
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    steps:
+      - name: Download package artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: openssh-sftp-server-ipk
+          path: dist
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          tag="${GITHUB_REF_NAME}"
+          expected="openssh-sftp-server-v${OPENSSH_VERSION}-${PKG_RELEASE}"
+          if [ "$tag" != "$expected" ]; then
+            echo "::error::Tag must be ${expected}, got ${tag}"
+            exit 1
+          fi
+
+          ipk="openssh-sftp-server_${OPENSSH_VERSION}-${PKG_RELEASE}_${PACKAGE_ARCH}.ipk"
+          cat > release-notes.md <<EOF
+          openssh-sftp-server ${OPENSSH_VERSION}-${PKG_RELEASE} for 32-bit ARM EABI5 soft-float.
+
+          - Contains only OpenSSH \`sftp-server\`, not \`sshd\` or OpenSSH clients
+          - Built with \`--without-openssl\` and \`--without-zlib\`
+          - glibc 2.30 (dynamic): \`libc.so.6\` and other target glibc runtime libraries
+          - OpenWrt ipk architecture: \`${PACKAGE_ARCH}\`
+
+          Install the downloaded package in the target container:
+
+          \`\`\`sh
+          grep ' ${ipk}$' SHA256SUMS | sha256sum -c -
+          opkg install ./${ipk}
+          \`\`\`
+
+          The package installs \`/usr/lib/sftp-server\` and the standard
+          \`/usr/libexec/sftp-server\` symlink. It does not start a service and is
+          intended to be used as the SFTP subsystem of the existing Dropbear server.
+          EOF
+
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" dist/* --clobber
+            gh release edit "$tag" \
+              --title "openssh-sftp-server ${OPENSSH_VERSION}-${PKG_RELEASE}" \
+              --notes-file release-notes.md
+          else
+            gh release create "$tag" dist/* \
+              --verify-tag \
+              --title "openssh-sftp-server ${OPENSSH_VERSION}-${PKG_RELEASE}" \
+              --notes-file release-notes.md
+          fi
