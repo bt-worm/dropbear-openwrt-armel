@@ -36,8 +36,9 @@ case "$source_date_epoch" in
 esac
 
 if find "$pkg_root" \( -name 'libz.so*' -o -name 'libc.so*' -o -name 'libm.so*' \
-    -o -name 'libpthread.so*' -o -name 'librt.so*' -o -name 'libcrypto.so*' \
-    -o -name 'libssl.so*' -o -name 'libpam.so*' -o -name 'ld-linux*' \) -print -quit |
+    -o -name 'libpthread.so*' -o -name 'librt.so*' -o -name 'libdl.so*' \
+    -o -name 'libutil.so*' -o -name 'libcrypto.so*' -o -name 'libssl.so*' \
+    -o -name 'libpam.so*' -o -name 'ld-linux*' \) -print -quit |
     grep -q .; then
     fail "runtime libraries must not be bundled; they are provided by the target glibc"
 fi

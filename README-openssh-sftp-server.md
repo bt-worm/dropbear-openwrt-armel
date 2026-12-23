@@ -102,7 +102,7 @@ ls -l /usr/lib/sftp-server /usr/libexec/sftp-server
 ldd /usr/lib/sftp-server
 ```
 
-`ldd` 应解析到目标系统的 glibc 运行时库，不应出现 `not found`；`/usr/libexec/sftp-server` 应指向 `../lib/sftp-server`。`/usr/lib/sftp-server` 应至少解析到 `libc.so.6`，不应依赖 `libcrypto`、`libssl` 或 `libz`。
+`ldd` 应解析到目标系统的 glibc 运行时库，不应出现 `not found`；`/usr/libexec/sftp-server` 应指向 `../lib/sftp-server`。`/usr/lib/sftp-server` 应至少解析到 `libc.so.6`（以及 glibc 的 `libdl.so.2` 等运行时库），不应依赖 `libcrypto`、`libssl` 或 `libz`。
 
 Dropbear 默认的 SFTP 子系统路径为 `/usr/libexec/sftp-server`，安装本包后由现有 Dropbear 服务直接调用，无需修改 Dropbear 配置或启动新的服务。可以从另一台机器使用 SFTP 客户端连接目标 Dropbear（例如 `sftp user@host`），确认可以列出目录和传输文件；本包不包含 `sshd`，不会监听额外端口。
 

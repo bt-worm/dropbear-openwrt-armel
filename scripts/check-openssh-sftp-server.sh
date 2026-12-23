@@ -51,7 +51,7 @@ grep -Fxq 'libc.so.6' <<< "$needed" || fail "missing required shared library: li
 while IFS= read -r lib; do
     [ -n "$lib" ] || continue
     case "$lib" in
-        ld-linux.so.3|libc.so.6|libcrypt.so.1|libm.so.6|libpthread.so.0|librt.so.1)
+        ld-linux.so.3|libc.so.6|libcrypt.so.1|libdl.so.2|libm.so.6|libpthread.so.0|librt.so.1|libutil.so.1)
             ;;
         *)
             fail "unexpected shared library dependency: $lib"
@@ -84,8 +84,9 @@ for path in "$build_dir" "${SYSROOT:-}" "/home/runner/work"; do
 done
 
 if find "$pkg_root" \( -name 'libz.so*' -o -name 'libc.so*' -o -name 'libm.so*' \
-    -o -name 'libpthread.so*' -o -name 'librt.so*' -o -name 'libcrypto.so*' \
-    -o -name 'libssl.so*' -o -name 'libpam.so*' -o -name 'ld-linux*' \) -print -quit |
+    -o -name 'libpthread.so*' -o -name 'librt.so*' -o -name 'libdl.so*' \
+    -o -name 'libutil.so*' -o -name 'libcrypto.so*' -o -name 'libssl.so*' \
+    -o -name 'libpam.so*' -o -name 'ld-linux*' \) -print -quit |
     grep -q .; then
     fail "package root unexpectedly contains runtime libraries"
 fi

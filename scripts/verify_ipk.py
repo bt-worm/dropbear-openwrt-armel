@@ -109,8 +109,8 @@ def check_no_runtime_libs(data):
     for name in data:
         base = os.path.basename(name)
         if base.startswith(("libz.so", "libc.so", "libm.so", "libpthread.so",
-                            "librt.so", "libcrypto.so", "libssl.so", "libpam.so",
-                            "ld-linux")):
+                            "librt.so", "libdl.so", "libutil.so", "libcrypto.so",
+                            "libssl.so", "libpam.so", "ld-linux")):
             fail(f"runtime library unexpectedly bundled: {name}")
 
 
