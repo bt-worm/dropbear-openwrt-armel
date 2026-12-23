@@ -232,7 +232,7 @@ def verify_busybox(control, fields, data):
         "bin": "busybox",
         "sbin": "../bin/busybox",
         "usr/bin": "../../bin/busybox",
-        "usr/sbin": "../../../bin/busybox",
+        "usr/sbin": "../../bin/busybox",
     }
     for applet in applets:
         found = None

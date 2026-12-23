@@ -130,7 +130,7 @@ while IFS= read -r applet; do
         "$pkg_root/bin/"*) expected="busybox" ;;
         "$pkg_root/sbin/"*) expected="../bin/busybox" ;;
         "$pkg_root/usr/bin/"*) expected="../../bin/busybox" ;;
-        "$pkg_root/usr/sbin/"*) expected="../../../bin/busybox" ;;
+        "$pkg_root/usr/sbin/"*) expected="../../bin/busybox" ;;
         *) fail "unexpected applet path: $found" ;;
     esac
     [ "$target" = "$expected" ] ||

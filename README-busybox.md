@@ -93,7 +93,7 @@ BusyBox 源码不做修改。使用上游已有的 `CONFIG_LONG_OPTS=y`，并按
 /bin/<applet> -> busybox
 /sbin/<applet> -> ../bin/busybox
 /usr/bin/<applet> -> ../../bin/busybox
-/usr/sbin/<applet> -> ../../../bin/busybox
+/usr/sbin/<applet> -> ../../bin/busybox
 ```
 
 包不包含 `/etc/busybox.conf`、init 脚本、conffiles 或 postinst，不启动任何服务。
