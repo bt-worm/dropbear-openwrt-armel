@@ -45,6 +45,15 @@ if grep -q 'hard-float ABI' <<< "$header"; then
     fail "binary is hard-float"
 fi
 
+attributes="$("$readelf" -A "$bin")"
+grep -Eq 'Tag_CPU_arch:[[:space:]]+v7([[:space:]]|$)' <<< "$attributes" ||
+    fail "binary is not ARMv7"
+grep -Eq 'Tag_CPU_arch_profile:[[:space:]]+Application' <<< "$attributes" ||
+    fail "binary is not ARMv7-A"
+if grep -Eq 'Tag_ABI_VFP_args:[[:space:]]+VFP registers' <<< "$attributes"; then
+    fail "binary uses VFP argument registers"
+fi
+
 program_headers="$("$readelf" -l "$bin")"
 grep -q '/lib/ld-linux.so.3' <<< "$program_headers" ||
     fail "program interpreter is not /lib/ld-linux.so.3"
@@ -109,4 +118,4 @@ mode="$(stat -c '%a' "$pkg_root/etc/dropbear" 2>/dev/null ||
     stat -f '%Lp' "$pkg_root/etc/dropbear" 2>/dev/null || true)"
 [ "$mode" = "700" ] || fail "/etc/dropbear must have mode 0700, got '${mode:-unknown}'"
 
-echo "Binary checks passed: ARM EABI5 soft-float, glibc <= 2.30, libc/libcrypt/libz, no RPATH"
+echo "Binary checks passed: ARMv7-A EABI5 soft-float, glibc <= 2.30, libc/libcrypt/libz, no RPATH"

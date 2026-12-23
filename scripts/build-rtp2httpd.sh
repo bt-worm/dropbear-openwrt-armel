@@ -52,6 +52,7 @@ cmake -S "$rtp2httpd_src" -B "$cmake_build" \
     -DCMAKE_INSTALL_PREFIX=/usr \
     -DCMAKE_INSTALL_SYSCONFDIR=/etc \
     -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_C_FLAGS="-march=armv7-a -mfloat-abi=soft" \
     -DENABLE_WEB_PLAYER=ON \
     -DENABLE_AGGRESSIVE_OPT=OFF
 

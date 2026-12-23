@@ -5,26 +5,18 @@ on:
     tags:
       - "v*"
   workflow_dispatch:
-    inputs:
-      force_buildroot:
-        description: "Skip Bootlin and test the Buildroot fallback toolchain"
-        required: false
-        type: boolean
-        default: false
 
 permissions:
   contents: read
 
 env:
   DROPBEAR_VERSION: "2026.95"
-  PKG_RELEASE: "1"
+  PKG_RELEASE: "2"
   PACKAGE_ARCH: "armel"
   DROPBEAR_COMMIT: "c83774d6d8271172def0d430af521b4605133e0d"
   BUILDROOT_COMMIT: "1a6bd98fa87996f50f42a27857a9e9f029cc83e0"
-  FALLBACK_TOOLCHAIN_REV: "1"
+  BUILDROOT_TOOLCHAIN_REV: "2"
   ZLIB_COMMIT: "04f42ceca40f73e2978b50e93806c2a18c1281fc"
-  BOOTLIN_TOOLCHAIN_URL: "https://toolchains.bootlin.com/downloads/releases/toolchains/armv5-eabi/tarballs/armv5-eabi--glibc--stable-2020.02-2.tar.bz2"
-  BOOTLIN_TOOLCHAIN_SHA256: "7b44228c3ffdc36efb961408740b0d928eab31dc4e50b1186298b857bb56d454"
 
 jobs:
   build:
@@ -49,57 +41,15 @@ jobs:
           epoch="$(git log -1 --format=%ct)"
           echo "SOURCE_DATE_EPOCH=${epoch}" >> "$GITHUB_ENV"
 
-      - name: Try Bootlin prebuilt toolchain
-        id: bootlin
-        if: ${{ github.event_name != 'workflow_dispatch' || inputs.force_buildroot != true }}
-        continue-on-error: true
-        run: |
-          set -euo pipefail
-          dest="${RUNNER_TEMP}/bootlin-toolchain"
-          rm -rf "$dest"
-          mkdir -p "$dest/root"
-          archive="$dest/toolchain.tar.bz2"
-
-          curl -fsSL --retry 3 --retry-delay 5 -o "$archive" "$BOOTLIN_TOOLCHAIN_URL"
-          printf '%s  %s\n' "$BOOTLIN_TOOLCHAIN_SHA256" "$archive" | sha256sum -c -
-
-          tar -xjf "$archive" -C "$dest/root"
-          gcc_bin="$(find -L "$dest/root" -path '*/bin/*-gcc' -type f -perm -u+x -print -quit)"
-          if [ -z "$gcc_bin" ]; then
-            echo "Bootlin toolchain has no cross gcc" >&2
-            exit 1
-          fi
-
-          cross="${gcc_bin%gcc}"
-          sysroot="$("${cross}gcc" -print-sysroot || true)"
-          if [ -z "$sysroot" ] || [ ! -d "$sysroot" ]; then
-            sysroot="$(find -L "$dest/root" -type d -name sysroot -print -quit)"
-          fi
-          if [ -z "$sysroot" ] || [ ! -d "$sysroot" ]; then
-            echo "Bootlin toolchain has no sysroot" >&2
-            exit 1
-          fi
-
-          "$GITHUB_WORKSPACE/scripts/verify-toolchain.sh" "$cross" "$sysroot"
-          host="$("${cross}gcc" -dumpmachine)"
-
-          {
-            echo "CROSS_COMPILE=${cross}"
-            echo "CROSS_HOST=${host}"
-            echo "SYSROOT=${sysroot}"
-          } >> "$GITHUB_ENV"
-          echo "Using verified Bootlin toolchain: ${cross} (${host})"
-
-      - name: Restore fallback Buildroot toolchain cache
+      - name: Restore Buildroot toolchain cache
         id: buildroot_cache
-        if: steps.bootlin.outcome != 'success'
         uses: actions/cache@v4
         with:
           path: buildroot-output/host
-          key: buildroot-${{ env.BUILDROOT_COMMIT }}-${{ env.FALLBACK_TOOLCHAIN_REV }}-${{ hashFiles('ci/buildroot-armel.config') }}
+          key: buildroot-${{ env.BUILDROOT_COMMIT }}-${{ env.BUILDROOT_TOOLCHAIN_REV }}-${{ hashFiles('ci/buildroot-armel.config') }}
 
-      - name: Checkout fallback Buildroot source
-        if: steps.bootlin.outcome != 'success' && steps.buildroot_cache.outputs.cache-hit != 'true'
+      - name: Checkout Buildroot source
+        if: steps.buildroot_cache.outputs.cache-hit != 'true'
         uses: actions/checkout@v4
         with:
           repository: buildroot/buildroot
@@ -107,12 +57,12 @@ jobs:
           path: src/buildroot
           fetch-depth: 1
 
-      - name: Build fallback Buildroot toolchain
-        if: steps.bootlin.outcome != 'success' && steps.buildroot_cache.outputs.cache-hit != 'true'
+      - name: Build Buildroot ARMv7-A soft-float toolchain
+        if: steps.buildroot_cache.outputs.cache-hit != 'true'
         run: |
           set -euo pipefail
           command -v docker >/dev/null 2>&1 || {
-            echo "docker is required for the Buildroot fallback toolchain" >&2
+            echo "docker is required for the Buildroot toolchain" >&2
             exit 1
           }
           # Buildroot 2020.02 host tools (notably host-m4 1.4.18) do not
@@ -151,14 +101,13 @@ jobs:
               chown -R "${HOST_UID}:${HOST_GID}" buildroot-output
             '
 
-      - name: Verify and select fallback Buildroot toolchain
-        if: steps.bootlin.outcome != 'success'
+      - name: Verify and select Buildroot ARMv7-A soft-float toolchain
         run: |
           set -euo pipefail
           gcc_bin="$(find -L "$PWD/buildroot-output/host/bin" -maxdepth 1 -type f \
             -name '*-gcc' -perm -u+x -print -quit)"
           if [ -z "$gcc_bin" ]; then
-            echo "Fallback toolchain has no cross gcc" >&2
+            echo "Buildroot toolchain has no cross gcc" >&2
             exit 1
           fi
           cross="${gcc_bin%gcc}"
@@ -168,7 +117,7 @@ jobs:
             sysroot="$(find -L "$PWD/buildroot-output/host" -type d -name sysroot -print -quit)"
           fi
           if [ -z "$sysroot" ] || [ ! -d "$sysroot" ]; then
-            echo "Fallback toolchain has no sysroot" >&2
+            echo "Buildroot toolchain has no sysroot" >&2
             exit 1
           fi
 
@@ -179,7 +128,7 @@ jobs:
             echo "CROSS_HOST=${host}"
             echo "SYSROOT=${sysroot}"
           } >> "$GITHUB_ENV"
-          echo "Using verified fallback Buildroot toolchain: ${cross} (${host})"
+          echo "Using verified Buildroot ARMv7-A soft-float toolchain: ${cross} (${host})"
 
       - name: Checkout Dropbear source
         uses: actions/checkout@v4
@@ -254,7 +203,7 @@ jobs:
 
           ipk="dropbear_${DROPBEAR_VERSION}-${PKG_RELEASE}_${PACKAGE_ARCH}.ipk"
           cat > release-notes.md <<EOF
-          Dropbear ${DROPBEAR_VERSION}-${PKG_RELEASE} for 32-bit ARM EABI5 soft-float.
+          Dropbear ${DROPBEAR_VERSION}-${PKG_RELEASE} for ARMv7-A EABI5 soft-float.
 
           - glibc 2.30 (dynamic): \`libc.so.6\`, \`libcrypt.so.1\`
           - zlib 1.2.13 (dynamic): \`libz.so.1\`

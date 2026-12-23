@@ -5,7 +5,7 @@ repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 pkg_root="${PKG_ROOT:?PKG_ROOT must point to the staged package root}"
 dist_dir="${DIST_DIR:-$repo_root/dist}"
 rtp2httpd_version="${RTP2HTTPD_VERSION:-3.18.0}"
-pkg_release="${PKG_RELEASE:-1}"
+pkg_release="${PKG_RELEASE:-2}"
 package_arch="${PACKAGE_ARCH:-armel}"
 maintainer="${MAINTAINER:-rtp2httpd package maintainers}"
 
@@ -65,7 +65,7 @@ Maintainer: ${maintainer}
 Description: Multicast RTP/RTSP to unicast HTTP stream converter
  rtp2httpd converts multicast RTP/RTSP streams to unicast HTTP streams,
  with a built-in web player and status dashboard. This package targets
- 32-bit ARM EABI5 soft-float and dynamically links the target's glibc
+ ARMv7-A EABI5 soft-float and dynamically links the target's glibc
  2.30 runtime libraries.
 EOF
 

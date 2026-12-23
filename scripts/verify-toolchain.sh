@@ -32,32 +32,64 @@ int main(void)
 }
 EOF
 
+check_probe() {
+    local probe="$1"
+    local label="$2"
+    local header program_headers dynamic needed attrs
+
+    header="$("$readelf" -h "$probe")"
+    grep -Eq 'Class:[[:space:]]+ELF32' <<< "$header" ||
+        fail "$label does not produce ELF32"
+    grep -Eq 'Data:[[:space:]]+2.s complement, little endian' <<< "$header" ||
+        fail "$label does not produce little-endian ELF"
+    grep -Eq 'Machine:[[:space:]]+ARM' <<< "$header" ||
+        fail "$label does not target ARM"
+    grep -q 'Version5 EABI' <<< "$header" ||
+        fail "$label is not ARM EABI5"
+    grep -q 'soft-float ABI' <<< "$header" ||
+        fail "$label is not soft-float"
+    if grep -q 'hard-float ABI' <<< "$header"; then
+        fail "$label is hard-float"
+    fi
+
+    program_headers="$("$readelf" -l "$probe")"
+    grep -q '/lib/ld-linux.so.3' <<< "$program_headers" ||
+        fail "$label does not use /lib/ld-linux.so.3"
+
+    dynamic="$("$readelf" -d "$probe")"
+    needed="$(printf '%s\n' "$dynamic" |
+        sed -n 's/.*(NEEDED).*Shared library: \[\(.*\)\]/\1/p' |
+        LC_ALL=C sort -u)"
+    grep -Fxq 'libc.so.6' <<< "$needed" ||
+        fail "$label does not link libc.so.6"
+    grep -Fxq 'libcrypt.so.1' <<< "$needed" ||
+        fail "$label does not link libcrypt.so.1"
+
+    attrs="$("$readelf" -A "$probe")"
+    grep -Eq 'Tag_CPU_arch:[[:space:]]+v7([[:space:]]|$)' <<< "$attrs" ||
+        fail "$label does not default to ARMv7 (Tag_CPU_arch v7)"
+    grep -Eq 'Tag_CPU_arch_profile:[[:space:]]+Application' <<< "$attrs" ||
+        fail "$label does not target the ARMv7-A Application profile"
+    if grep -Eq 'Tag_ABI_VFP_args:[[:space:]]+VFP registers' <<< "$attrs"; then
+        fail "$label uses VFP argument registers instead of soft-float"
+    fi
+}
+
 "${cross_compile}gcc" \
     --sysroot="$sysroot" \
     -O2 \
-    -o "$work/probe" \
+    -o "$work/probe-default" \
     "$work/probe.c" \
     -Wl,--no-as-needed -lcrypt
+check_probe "$work/probe-default" "default toolchain target"
 
-header="$("$readelf" -h "$work/probe")"
-grep -Eq 'Class:[[:space:]]+ELF32' <<< "$header" || fail "toolchain does not produce ELF32"
-grep -Eq 'Machine:[[:space:]]+ARM' <<< "$header" || fail "toolchain does not target ARM"
-grep -q 'Version5 EABI' <<< "$header" || fail "toolchain is not ARM EABI5"
-grep -q 'soft-float ABI' <<< "$header" || fail "toolchain is not soft-float"
-if grep -q 'hard-float ABI' <<< "$header"; then
-    fail "toolchain is hard-float"
-fi
-
-program_headers="$("$readelf" -l "$work/probe")"
-grep -q '/lib/ld-linux.so.3' <<< "$program_headers" ||
-    fail "probe does not use /lib/ld-linux.so.3"
-
-dynamic="$("$readelf" -d "$work/probe")"
-needed="$(printf '%s\n' "$dynamic" |
-    sed -n 's/.*(NEEDED).*Shared library: \[\(.*\)\]/\1/p' |
-    LC_ALL=C sort -u)"
-grep -Fxq 'libc.so.6' <<< "$needed" || fail "probe does not link libc.so.6"
-grep -Fxq 'libcrypt.so.1' <<< "$needed" || fail "probe does not link libcrypt.so.1"
+"${cross_compile}gcc" \
+    --sysroot="$sysroot" \
+    -O2 -march=armv7-a -mfloat-abi=soft \
+    -o "$work/probe-armv7" \
+    "$work/probe.c" \
+    -Wl,--no-as-needed -lcrypt
+check_probe "$work/probe-armv7" "explicit -march=armv7-a -mfloat-abi=soft target"
 
 libc_path="$(find -L "$sysroot" -name 'libc.so.6' -type f -print -quit 2>/dev/null || true)"
 if [ -z "$libc_path" ]; then
@@ -95,4 +127,4 @@ if [ -f "$kernel_header" ]; then
 fi
 
 host="$("${cross_compile}gcc" -dumpmachine)"
-echo "Toolchain verified: host=$host, sysroot=$sysroot, glibc=$glibc_version, EABI5 soft-float"
+echo "Toolchain verified: host=$host, sysroot=$sysroot, ARMv7-A, glibc=$glibc_version, EABI5 soft-float"

@@ -36,7 +36,7 @@ cp -a "$openssh_src/." "$work_src/"
     export AR="${cross_compile}ar"
     export RANLIB="${cross_compile}ranlib"
     export STRIP="${cross_compile}strip"
-    export CFLAGS="-O2 --sysroot=$sysroot -ffile-prefix-map=$work_src=openssh"
+    export CFLAGS="-O2 --sysroot=$sysroot -ffile-prefix-map=$work_src=openssh -march=armv7-a -mfloat-abi=soft"
     export LDFLAGS="--sysroot=$sysroot"
 
     # Only sftp-server is needed. The SSH transport and compression are

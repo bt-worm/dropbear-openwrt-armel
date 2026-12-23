@@ -37,7 +37,7 @@ rm -rf "$zlib_work/.git"
     CC="${cross_compile}gcc" \
     AR="${cross_compile}ar" \
     RANLIB="${cross_compile}ranlib" \
-    CFLAGS="-O2 -fPIC" \
+    CFLAGS="-O2 -fPIC -march=armv7-a -mfloat-abi=soft" \
     ./configure --prefix=/usr --shared
     make -j"$jobs"
     make DESTDIR="$zlib_stage" install
@@ -60,7 +60,7 @@ rm -rf "$db_work/.git"
     export AR="${cross_compile}ar"
     export RANLIB="${cross_compile}ranlib"
     export STRIP="${cross_compile}strip"
-    export CFLAGS="-O2"
+    export CFLAGS="-O2 -march=armv7-a -mfloat-abi=soft"
     export CPPFLAGS="-I${zlib_stage}/usr/include"
     export LDFLAGS="-L${zlib_stage}/usr/lib"
 

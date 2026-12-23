@@ -1,19 +1,19 @@
-# OpenWrt ARM EABI5 soft-float packages
+# OpenWrt ARMv7-A EABI5 soft-float packages
 
-本仓库包含两个独立构建并发布的 OpenWrt `armel` 包：
+本仓库包含三个独立构建并发布的 OpenWrt `armel` 包：
 
-- **Dropbear**：见本文档，workflow 为 `.github/workflows/release.yml`，tag 示例 `v2026.95-1`
-- **rtp2httpd**：见 [README-rtp2httpd.md](README-rtp2httpd.md)，workflow 为 `.github/workflows/rtp2httpd-release.yml`，tag 使用 `rtp2httpd-v*`（例如 `rtp2httpd-v3.18.0-1`），避免与 Dropbear 的 `v*` tag 冲突
-- **openssh-sftp-server**：见 [README-openssh-sftp-server.md](README-openssh-sftp-server.md)，workflow 为 `.github/workflows/openssh-sftp-server-release.yml`，tag 使用 `openssh-sftp-server-v*`（例如 `openssh-sftp-server-v10.6p2-1`）
+- **Dropbear**：见本文档，workflow 为 `.github/workflows/release.yml`，tag 示例 `v2026.95-2`
+- **rtp2httpd**：见 [README-rtp2httpd.md](README-rtp2httpd.md)，workflow 为 `.github/workflows/rtp2httpd-release.yml`，tag 使用 `rtp2httpd-v*`（例如 `rtp2httpd-v3.18.0-2`），避免与 Dropbear 的 `v*` tag 冲突
+- **openssh-sftp-server**：见 [README-openssh-sftp-server.md](README-openssh-sftp-server.md)，workflow 为 `.github/workflows/openssh-sftp-server-release.yml`，tag 使用 `openssh-sftp-server-v*`（例如 `openssh-sftp-server-v10.6p2-2`）
 
-# Dropbear for OpenWrt (ARM EABI5 soft-float, glibc 2.30)
+# Dropbear for OpenWrt (ARMv7-A EABI5 soft-float, glibc 2.30)
 
 为运行 OpenWrt 用户态的目标容器构建并发布标准 `dropbear` ipk 包。
 
 ## 目标环境
 
 - Linux 4.19.183
-- 32 位 ARM，ELF EABI5，软浮点（`e_flags = 0x05000200`）
+- 32 位 ARMv7-A，ELF EABI5，软浮点，不使用 VFP/NEON（`e_flags = 0x05000200`）
 - glibc 2.30，位于 `/e8clib`，`/lib/ld-linux.so.3` 和 `/lib/libc.so.6` 为符号链接
 - libcrypt 2.30，`/lib/libcrypt.so.1`
 - zlib 1.2.13，`/usr/lib/libz.so.1 -> libz.so.1.2.13`
@@ -28,40 +28,38 @@
 - 推送 `v*` tag：构建、验证并创建 GitHub Release
 - `workflow_dispatch`：只构建并上传 Actions artifact，不发布 Release
 
-当前版本为 Dropbear `2026.95`，包版本 `2026.95-1`。发布 tag 必须严格匹配：
+当前版本为 Dropbear `2026.95`，包版本 `2026.95-2`。发布 tag 必须严格匹配：
 
 ```sh
-git tag v2026.95-1
-git push origin v2026.95-1
+git tag v2026.95-2
+git push origin v2026.95-2
 ```
 
-### 工具链选择
+### 工具链
 
-workflow 会先下载 Bootlin 的 `armv5-eabi` glibc 预编译工具链，并校验 SHA256 后运行 `scripts/verify-toolchain.sh`。只有以下条件全部满足才会使用：
+workflow 固定使用 Buildroot `2020.02.12`，按 `ci/buildroot-armel.config` 构建 ARMv7-A（Cortex-A7）、EABI 软浮点、无 VFP/NEON、glibc 2.30、4.19 内核头的工具链。工具链在 `debian:bullseye`（glibc 2.31）容器中构建，避免旧 Buildroot 的 host 工具与 runner 的新 glibc 冲突；容器内的 apt 源切换到 `archive.debian.org` 并关闭有效期检查，因为 bullseye 已结束支持。编译结果缓存在 GitHub Actions，缓存键包含 Buildroot 提交、`BUILDROOT_TOOLCHAIN_REV` 和配置哈希。
 
-- 能生成 ELF32、ARM、EABI5、软浮点二进制
+`scripts/verify-toolchain.sh` 会同时编译默认参数和显式 `-march=armv7-a -mfloat-abi=soft` 的 probe，确认：
+
+- 生成 ELF32、小端 ARM、EABI5、软浮点二进制
+- 默认目标和显式参数目标均为 ARMv7-A（`Tag_CPU_arch: v7`、`Tag_CPU_arch_profile: Application`），不使用 VFP 参数寄存器
 - 动态解释器为 `/lib/ld-linux.so.3`
 - 能成功链接 `libc.so.6` 和 `libcrypt.so.1`
 - sysroot 内 glibc 版本为 2.30
+- 工具链内核头不高于目标 Linux 4.19.183
 
-`armv5-eabi--glibc--stable-2020.02-2` 使用 glibc 2.30、GCC 8.4.0、binutils 2.32 和 Linux 4.4.215 内核头；内核头低于目标内核 4.19.183，向后兼容。该页面没有直接标明浮点 ABI 和 `ld-linux.so.3`，因此仍由 `scripts/verify-toolchain.sh` 实际编译链接检查。
-
-Bootlin 工具链下载、解压或验证失败时，workflow 自动回退到 Buildroot `2020.02.12`，按 `ci/buildroot-armel.config` 构建 ARMv5TE 软浮点、glibc 2.30、4.19 内核头的工具链，并缓存编译结果。回退工具链在 `debian:bullseye`（glibc 2.31）容器中构建，避免旧 Buildroot 的 host 工具与 runner 的新 glibc 冲突；容器内的 apt 源切换到 `archive.debian.org` 并关闭有效期检查，因为 bullseye 已结束支持。缓存键包含 Buildroot 提交、`FALLBACK_TOOLCHAIN_REV` 和配置哈希。回退工具链同样必须通过 `scripts/verify-toolchain.sh`。
-
-手动触发 workflow 时可将 `force_buildroot` 设为 true，专门验证回退路径：
+手动触发 workflow 只上传 Actions artifact，不发布 Release：
 
 ```sh
-gh workflow run release.yml --ref main -f force_buildroot=true
+gh workflow run release.yml --ref main
 ```
-
-强制回退只上传 Actions artifact，不会发布 Release。回退路径已经通过该方式完成过端到端的工具链构建、Dropbear/zlib 编译和 ipk 验证。
 
 固定上游源码版本：
 
 | 组件 | 版本 | 固定提交 |
 | --- | --- | --- |
 | Dropbear | 2026.95 | `c83774d6d8271172def0d430af521b4605133e0d` |
-| Buildroot（仅回退） | 2020.02.12 | `1a6bd98fa87996f50f42a27857a9e9f029cc83e0` |
+| Buildroot | 2020.02.12 | `1a6bd98fa87996f50f42a27857a9e9f029cc83e0` |
 | zlib | 1.2.13 | `04f42ceca40f73e2978b50e93806c2a18c1281fc` |
 
 ### 构建配置
@@ -70,14 +68,14 @@ gh workflow run release.yml --ref main -f force_buildroot=true
 - 启用 zlib；关闭 PAM、lastlog、utmp/utmpx、wtmp/wtmpx、loginfunc、pututline
 - 使用 Dropbear 源码自带的 libtomcrypt/libtommath
 - zlib 1.2.13 只用同一交叉工具链编译到临时 staging 目录供链接，不放入 ipk
-- `scripts/check.sh` 检查 ELF 架构、解释器、动态依赖、GLIBC 符号版本（不得高于 2.30）、RPATH/RUNPATH 和构建路径泄漏
+- `scripts/check.sh` 检查 ELF 架构、ARMv7-A 属性、解释器、动态依赖、GLIBC 符号版本（不得高于 2.30）、RPATH/RUNPATH 和构建路径泄漏
 - CI 不运行 QEMU；运行验证和 SSH 功能测试在目标容器中手动完成
 
 ## 发布产物
 
 Release 包含：
 
-- `dropbear_2026.95-1_armel.ipk`
+- `dropbear_2026.95-2_armel.ipk`
 - `SHA256SUMS`
 - `Packages`
 - `Packages.gz`
@@ -86,7 +84,7 @@ control 关键字段：
 
 ```text
 Package: dropbear
-Version: 2026.95-1
+Version: 2026.95-2
 Depends: zlib
 Architecture: armel
 ```
@@ -109,14 +107,14 @@ Architecture: armel
 从 GitHub Release 下载 `.ipk`、`SHA256SUMS` 后：
 
 ```sh
-grep ' dropbear_2026.95-1_armel.ipk$' SHA256SUMS | sha256sum -c -
-opkg install ./dropbear_2026.95-1_armel.ipk
+grep ' dropbear_2026.95-2_armel.ipk$' SHA256SUMS | sha256sum -c -
+opkg install ./dropbear_2026.95-2_armel.ipk
 ```
 
 如果该容器的 opkg 可接受架构列表中没有 `armel`，可显式强制架构：
 
 ```sh
-opkg install --force-architecture ./dropbear_2026.95-1_armel.ipk
+opkg install --force-architecture ./dropbear_2026.95-2_armel.ipk
 ```
 
 检查动态依赖和版本：

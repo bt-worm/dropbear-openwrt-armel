@@ -35,6 +35,15 @@ if grep -q 'hard-float ABI' <<< "$header"; then
     fail "binary is hard-float"
 fi
 
+attributes="$("$readelf" -A "$bin")"
+grep -Eq 'Tag_CPU_arch:[[:space:]]+v7([[:space:]]|$)' <<< "$attributes" ||
+    fail "binary is not ARMv7"
+grep -Eq 'Tag_CPU_arch_profile:[[:space:]]+Application' <<< "$attributes" ||
+    fail "binary is not ARMv7-A"
+if grep -Eq 'Tag_ABI_VFP_args:[[:space:]]+VFP registers' <<< "$attributes"; then
+    fail "binary uses VFP argument registers"
+fi
+
 program_headers="$("$readelf" -l "$bin")"
 grep -q '/lib/ld-linux.so.3' <<< "$program_headers" ||
     fail "program interpreter is not /lib/ld-linux.so.3"
@@ -91,4 +100,4 @@ if find "$pkg_root" \( -name 'libz.so*' -o -name 'libc.so*' -o -name 'libm.so*' 
     fail "package root unexpectedly contains runtime libraries"
 fi
 
-echo "openssh-sftp-server checks passed: ARM EABI5 soft-float, glibc <= 2.30, sftp-server only"
+echo "openssh-sftp-server checks passed: ARMv7-A EABI5 soft-float, glibc <= 2.30, sftp-server only"

@@ -5,7 +5,7 @@ repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 pkg_root="${PKG_ROOT:?PKG_ROOT must point to the staged package root}"
 dist_dir="${DIST_DIR:-$repo_root/dist}"
 dropbear_version="${DROPBEAR_VERSION:-2026.95}"
-pkg_release="${PKG_RELEASE:-1}"
+pkg_release="${PKG_RELEASE:-2}"
 package_arch="${PACKAGE_ARCH:-armel}"
 maintainer="${MAINTAINER:-Dropbear package maintainers}"
 
@@ -62,7 +62,7 @@ Installed-Size: ${installed_size}
 Maintainer: ${maintainer}
 Description: Small SSH server and client with zlib support
  Dropbear is a lightweight SSH server and client. This package targets
- 32-bit ARM EABI5 soft-float and dynamically links the target's glibc
+ ARMv7-A EABI5 soft-float and dynamically links the target's glibc
  2.30, libcrypt, and zlib 1.2.13.
 EOF
 

@@ -1,10 +1,10 @@
-# openssh-sftp-server for OpenWrt (ARM EABI5 soft-float, glibc 2.30)
+# openssh-sftp-server for OpenWrt (ARMv7-A EABI5 soft-float, glibc 2.30)
 
 为运行 OpenWrt 用户态的目标容器构建并发布只包含 OpenSSH `sftp-server` 的 ipk 包。不构建也不安装完整 `openssh-server`、`sshd`、OpenSSH 客户端或其他工具。
 
 ## 目标环境
 
-- 32 位 ARM `armv5-eabi`，ELF EABI5，软浮点
+- 32 位 ARMv7-A，ELF EABI5，软浮点，不使用 VFP/NEON
 - glibc 2.30，位于 `/e8clib`
 - 动态运行时库：目标系统的 glibc 运行时库（至少 `libc.so.6`）
 - Linux 4.19.183
@@ -29,33 +29,36 @@ tarball 自带生成的 `configure`，不需要 autoconf。构建时只执行 `m
 仓库目前包含 Dropbear、rtp2httpd 和 openssh-sftp-server 三个独立包，各自使用独立 workflow 和 tag 前缀。openssh-sftp-server 的 tag 前缀为 `openssh-sftp-server-v*`：
 
 ```text
-openssh-sftp-server-v10.6p2-1
+openssh-sftp-server-v10.6p2-2
 ```
 
-当前包版本为 `10.6p2-1`，发布 tag 必须为：
+当前包版本为 `10.6p2-2`，发布 tag 必须为：
 
 ```sh
-git tag openssh-sftp-server-v10.6p2-1
-git push origin openssh-sftp-server-v10.6p2-1
+git tag openssh-sftp-server-v10.6p2-2
+git push origin openssh-sftp-server-v10.6p2-2
 ```
 
 触发规则：
 
 - 推送 `openssh-sftp-server-v*` tag：构建、校验并创建 GitHub Release
 - `workflow_dispatch`：只构建并上传 Actions artifact，不发布 Release
-- `workflow_dispatch` 勾选 `force_buildroot`：跳过 Bootlin，测试 Buildroot 回退路径（本次发布不需要单独执行）
 
-### 工具链选择
+手动触发 workflow：
 
-workflow 首先下载 Bootlin `armv5-eabi--glibc--stable-2020.02-2` 工具链并校验 SHA256，再用 `scripts/verify-toolchain.sh` 验证 ELF32 ARM EABI5 软浮点、解释器 `/lib/ld-linux.so.3`、glibc 2.30 和内核头版本。
+```sh
+gh workflow run openssh-sftp-server-release.yml --ref main
+```
 
-Bootlin 校验或编译失败时保留 Buildroot `2020.02.12` ARM926T/ARMv5TE 软浮点 glibc 2.30 回退路径，配置见 `ci/buildroot-armel.config`。
+### 工具链
+
+workflow 固定使用 Buildroot `2020.02.12`，按 `ci/buildroot-armel.config` 构建 ARMv7-A（Cortex-A7）、EABI 软浮点、无 VFP/NEON、glibc 2.30、4.19 内核头的工具链，并缓存在 GitHub Actions 中。`scripts/verify-toolchain.sh` 会验证默认参数和显式 `-march=armv7-a -mfloat-abi=soft` 均能生成 ELF32 ARMv7-A EABI5 软浮点二进制、解释器为 `/lib/ld-linux.so.3`、glibc 2.30、内核头不高于 4.19.183。
 
 ## 发布产物
 
 Release 包含：
 
-- `openssh-sftp-server_10.6p2-1_armel.ipk`
+- `openssh-sftp-server_10.6p2-2_armel.ipk`
 - `SHA256SUMS`
 - `Packages`
 - `Packages.gz`
@@ -71,7 +74,7 @@ control 关键字段：
 
 ```text
 Package: openssh-sftp-server
-Version: 10.6p2-1
+Version: 10.6p2-2
 SourceName: openssh
 License: BSD-2-Clause BSD-3-Clause ISC
 Section: net
@@ -85,14 +88,14 @@ Architecture: armel
 从 GitHub Release 下载 `.ipk`、`SHA256SUMS` 后：
 
 ```sh
-grep ' openssh-sftp-server_10.6p2-1_armel.ipk$' SHA256SUMS | sha256sum -c -
-opkg install ./openssh-sftp-server_10.6p2-1_armel.ipk
+grep ' openssh-sftp-server_10.6p2-2_armel.ipk$' SHA256SUMS | sha256sum -c -
+opkg install ./openssh-sftp-server_10.6p2-2_armel.ipk
 ```
 
 如果 `opkg` 的架构列表没有 `armel`，可显式强制架构：
 
 ```sh
-opkg install --force-architecture ./openssh-sftp-server_10.6p2-1_armel.ipk
+opkg install --force-architecture ./openssh-sftp-server_10.6p2-2_armel.ipk
 ```
 
 检查文件、动态依赖和架构：
