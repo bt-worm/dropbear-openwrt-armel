@@ -83,10 +83,105 @@ def read_text(members, name, label):
     return data.decode("utf-8", errors="replace")
 
 
+def check_common_fields(fields, expected_arch, expected_version):
+    if fields.get("Architecture") != expected_arch:
+        fail(f"control Architecture is not {expected_arch}")
+    if fields.get("Version") != expected_version:
+        fail(f"control Version is not {expected_version}")
+    if fields.get("Section") != "net":
+        fail("control Section is not net")
+
+
+def check_required_data(data, executables, files):
+    for name in executables:
+        if name not in data:
+            fail(f"missing data file: {name}")
+        info, _ = data[name]
+        if not info.isfile() or not (info.mode & 0o111):
+            fail(f"data file is not executable: {name}")
+
+    for name in files:
+        if name not in data or not data[name][0].isfile():
+            fail(f"missing data file: {name}")
+
+
+def check_no_runtime_libs(data):
+    for name in data:
+        base = os.path.basename(name)
+        if base.startswith(("libz.so", "libc.so", "libm.so", "libpthread.so",
+                            "librt.so", "ld-linux")):
+            fail(f"runtime library unexpectedly bundled: {name}")
+
+
+def verify_dropbear(control, fields, data):
+    if fields.get("Package") != "dropbear":
+        fail("control Package is not dropbear")
+    if fields.get("Depends") != "zlib":
+        fail("control Depends is not zlib")
+
+    conffiles = read_text(control, "conffiles", "control")
+    if conffiles.splitlines() != ["/etc/config/dropbear"]:
+        fail("unexpected conffiles content")
+    postinst_info, _ = control["postinst"]
+    if not (postinst_info.mode & 0o111):
+        fail("control postinst is not executable")
+
+    check_required_data(
+        data,
+        ["usr/sbin/dropbear", "etc/init.d/dropbear"],
+        ["etc/config/dropbear", "lib/upgrade/keep.d/dropbear"],
+    )
+
+    expected_links = {
+        "usr/bin/dbclient": "../sbin/dropbear",
+        "usr/bin/dropbearkey": "../sbin/dropbear",
+    }
+    for name, target in expected_links.items():
+        if name not in data:
+            fail(f"missing symlink: {name}")
+        info, _ = data[name]
+        if not info.issym() or info.linkname != target:
+            fail(f"wrong symlink target for {name}")
+
+    if "etc/dropbear" not in data:
+        fail("missing etc/dropbear directory")
+    key_dir_info, _ = data["etc/dropbear"]
+    if not key_dir_info.isdir() or (key_dir_info.mode & 0o777) != 0o700:
+        fail("etc/dropbear must be a 0700 directory")
+
+
+def verify_rtp2httpd(control, fields, data):
+    if fields.get("Package") != "rtp2httpd":
+        fail("control Package is not rtp2httpd")
+    if fields.get("Depends"):
+        fail("control Depends must be empty")
+    if fields.get("License") != "GPL-2.0-or-later":
+        fail("control License is not GPL-2.0-or-later")
+
+    conffiles = read_text(control, "conffiles", "control")
+    if conffiles.splitlines() != ["/etc/config/rtp2httpd", "/etc/rtp2httpd.conf"]:
+        fail("unexpected conffiles content")
+    if "postinst" in control:
+        info, _ = control["postinst"]
+        if not info.isfile() or not (info.mode & 0o111):
+            fail("control postinst is not executable")
+
+    check_required_data(
+        data,
+        ["usr/bin/rtp2httpd", "etc/init.d/rtp2httpd"],
+        [
+            "etc/config/rtp2httpd",
+            "etc/rtp2httpd.conf",
+            "lib/upgrade/keep.d/rtp2httpd",
+        ],
+    )
+
+
 def main():
-    if len(sys.argv) != 4:
-        fail("usage: verify_ipk.py <ipk> <expected-arch> <expected-version>")
-    ipk_path, expected_arch, expected_version = sys.argv[1:]
+    if len(sys.argv) not in (4, 5):
+        fail("usage: verify_ipk.py <ipk> <expected-arch> <expected-version> [profile]")
+    ipk_path, expected_arch, expected_version = sys.argv[1:4]
+    profile = sys.argv[4] if len(sys.argv) == 5 else "dropbear"
 
     members = read_ar(ipk_path)
     names = [name for name, _ in members]
@@ -109,66 +204,17 @@ def main():
         key, value = line.split(":", 1)
         fields[key] = value.strip()
 
-    if fields.get("Package") != "dropbear":
-        fail("control Package is not dropbear")
-    if fields.get("Architecture") != expected_arch:
-        fail(f"control Architecture is not {expected_arch}")
-    if fields.get("Version") != expected_version:
-        fail(f"control Version is not {expected_version}")
-    if fields.get("Depends") != "zlib":
-        fail("control Depends is not zlib")
-    if fields.get("Section") != "net":
-        fail("control Section is not net")
-
-    conffiles = read_text(control, "conffiles", "control")
-    if conffiles.splitlines() != ["/etc/config/dropbear"]:
-        fail("unexpected conffiles content")
-    postinst_info, _ = control["postinst"]
-    if not (postinst_info.mode & 0o111):
-        fail("control postinst is not executable")
-
+    check_common_fields(fields, expected_arch, expected_version)
     data = read_tar_gz(member_map["data.tar.gz"], "data.tar.gz")
 
-    required_executables = [
-        "usr/sbin/dropbear",
-        "etc/init.d/dropbear",
-    ]
-    for name in required_executables:
-        if name not in data:
-            fail(f"missing data file: {name}")
-        info, _ = data[name]
-        if not info.isfile() or not (info.mode & 0o111):
-            fail(f"data file is not executable: {name}")
+    if profile == "dropbear":
+        verify_dropbear(control, fields, data)
+    elif profile == "rtp2httpd":
+        verify_rtp2httpd(control, fields, data)
+    else:
+        fail(f"unknown package profile: {profile}")
 
-    required_files = [
-        "etc/config/dropbear",
-        "lib/upgrade/keep.d/dropbear",
-    ]
-    for name in required_files:
-        if name not in data or not data[name][0].isfile():
-            fail(f"missing data file: {name}")
-
-    expected_links = {
-        "usr/bin/dbclient": "../sbin/dropbear",
-        "usr/bin/dropbearkey": "../sbin/dropbear",
-    }
-    for name, target in expected_links.items():
-        if name not in data:
-            fail(f"missing symlink: {name}")
-        info, _ = data[name]
-        if not info.issym() or info.linkname != target:
-            fail(f"wrong symlink target for {name}")
-
-    if "etc/dropbear" not in data:
-        fail("missing etc/dropbear directory")
-    key_dir_info, _ = data["etc/dropbear"]
-    if not key_dir_info.isdir() or (key_dir_info.mode & 0o777) != 0o700:
-        fail("etc/dropbear must be a 0700 directory")
-
-    for name in data:
-        base = os.path.basename(name)
-        if base.startswith("libz.so") or base.startswith("libc.so") or base.startswith("ld-linux"):
-            fail(f"runtime library unexpectedly bundled: {name}")
+    check_no_runtime_libs(data)
 
     print(f"IPK verified: {os.path.basename(ipk_path)} ({expected_arch}, {expected_version})")
 

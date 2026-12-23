@@ -1,0 +1,289 @@
+name: Build and release rtp2httpd
+
+on:
+  push:
+    tags:
+      - "rtp2httpd-v*"
+  workflow_dispatch:
+    inputs:
+      force_buildroot:
+        description: "Skip Bootlin and test the Buildroot fallback toolchain"
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+env:
+  RTP2HTTPD_VERSION: "3.18.0"
+  PKG_RELEASE: "1"
+  PACKAGE_ARCH: "armel"
+  RTP2HTTPD_COMMIT: "045d9cb555553fb02206012345496fdd7e73697f"
+  BUILDROOT_COMMIT: "1a6bd98fa87996f50f42a27857a9e9f029cc83e0"
+  FALLBACK_TOOLCHAIN_REV: "1"
+  BOOTLIN_TOOLCHAIN_URL: "https://toolchains.bootlin.com/downloads/releases/toolchains/armv5-eabi/tarballs/armv5-eabi--glibc--stable-2020.02-2.tar.bz2"
+  BOOTLIN_TOOLCHAIN_SHA256: "7b44228c3ffdc36efb961408740b0d928eab31dc4e50b1186298b857bb56d454"
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 120
+    steps:
+      - name: Checkout package repository
+        uses: actions/checkout@v4
+
+      - name: Validate release tag
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          set -euo pipefail
+          expected="rtp2httpd-v${RTP2HTTPD_VERSION}-${PKG_RELEASE}"
+          if [ "${GITHUB_REF_NAME}" != "$expected" ]; then
+            echo "::error::Tag must be ${expected}, got ${GITHUB_REF_NAME}"
+            exit 1
+          fi
+
+      - name: Set SOURCE_DATE_EPOCH
+        run: |
+          epoch="$(git log -1 --format=%ct)"
+          echo "SOURCE_DATE_EPOCH=${epoch}" >> "$GITHUB_ENV"
+
+      - name: Checkout rtp2httpd source
+        uses: actions/checkout@v4
+        with:
+          repository: stackia/rtp2httpd
+          ref: ${{ env.RTP2HTTPD_COMMIT }}
+          path: src/rtp2httpd
+          fetch-depth: 1
+
+      - name: Try Bootlin prebuilt toolchain
+        id: bootlin
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.force_buildroot != true }}
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          dest="${RUNNER_TEMP}/bootlin-toolchain"
+          rm -rf "$dest"
+          mkdir -p "$dest/root"
+          archive="$dest/toolchain.tar.bz2"
+
+          curl -fsSL --retry 3 --retry-delay 5 -o "$archive" "$BOOTLIN_TOOLCHAIN_URL"
+          printf '%s  %s\n' "$BOOTLIN_TOOLCHAIN_SHA256" "$archive" | sha256sum -c -
+
+          tar -xjf "$archive" -C "$dest/root"
+          gcc_bin="$(find -L "$dest/root" -path '*/bin/*-gcc' -type f -perm -u+x -print -quit)"
+          if [ -z "$gcc_bin" ]; then
+            echo "Bootlin toolchain has no cross gcc" >&2
+            exit 1
+          fi
+
+          cross="${gcc_bin%gcc}"
+          sysroot="$("${cross}gcc" -print-sysroot || true)"
+          if [ -z "$sysroot" ] || [ ! -d "$sysroot" ]; then
+            sysroot="$(find -L "$dest/root" -type d -name sysroot -print -quit)"
+          fi
+          if [ -z "$sysroot" ] || [ ! -d "$sysroot" ]; then
+            echo "Bootlin toolchain has no sysroot" >&2
+            exit 1
+          fi
+
+          "$GITHUB_WORKSPACE/scripts/verify-toolchain.sh" "$cross" "$sysroot"
+          host="$("${cross}gcc" -dumpmachine)"
+
+          {
+            echo "CROSS_COMPILE=${cross}"
+            echo "CROSS_HOST=${host}"
+            echo "SYSROOT=${sysroot}"
+          } >> "$GITHUB_ENV"
+          echo "Using verified Bootlin toolchain: ${cross} (${host})"
+
+      - name: Try building with Bootlin toolchain
+        id: build_bootlin
+        if: steps.bootlin.outcome == 'success'
+        continue-on-error: true
+        env:
+          BUILD_DIR: ${{ github.workspace }}/build
+          PKG_ROOT: ${{ github.workspace }}/build/rtp2httpd-rootfs
+          RTP2HTTPD_SRC: ${{ github.workspace }}/src/rtp2httpd
+          RTP2HTTPD_VERSION: ${{ env.RTP2HTTPD_VERSION }}
+        run: scripts/build-rtp2httpd.sh
+
+      - name: Restore fallback Buildroot toolchain cache
+        id: buildroot_cache
+        if: steps.bootlin.outcome != 'success' || steps.build_bootlin.outcome != 'success'
+        uses: actions/cache@v4
+        with:
+          path: buildroot-output/host
+          key: buildroot-${{ env.BUILDROOT_COMMIT }}-${{ env.FALLBACK_TOOLCHAIN_REV }}-${{ hashFiles('ci/buildroot-armel.config') }}
+
+      - name: Checkout fallback Buildroot source
+        if: (steps.bootlin.outcome != 'success' || steps.build_bootlin.outcome != 'success') && steps.buildroot_cache.outputs.cache-hit != 'true'
+        uses: actions/checkout@v4
+        with:
+          repository: buildroot/buildroot
+          ref: ${{ env.BUILDROOT_COMMIT }}
+          path: src/buildroot
+          fetch-depth: 1
+
+      - name: Build fallback Buildroot toolchain
+        if: (steps.bootlin.outcome != 'success' || steps.build_bootlin.outcome != 'success') && steps.buildroot_cache.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          command -v docker >/dev/null 2>&1 || {
+            echo "docker is required for the Buildroot fallback toolchain" >&2
+            exit 1
+          }
+          # Buildroot 2020.02 host tools (notably host-m4 1.4.18) do not
+          # compile against glibc 2.34+ on the runner. Build inside Debian
+          # bullseye (glibc 2.31), mounting the workspace at the identical
+          # absolute path so the generated toolchain remains relocatable.
+          docker run --rm \
+            -v "$PWD:$PWD" \
+            -w "$PWD" \
+            -e HOST_UID="$(id -u)" \
+            -e HOST_GID="$(id -g)" \
+            debian:bullseye \
+            bash -euo pipefail -c '
+              export DEBIAN_FRONTEND=noninteractive
+              # bullseye is end-of-life and its suites live on
+              # archive.debian.org. Use the archive over HTTP because
+              # ca-certificates is not installed until apt-get install runs.
+              find /etc/apt -type f \( -name "*.list" -o -name "*.sources" \) \
+                -exec sed -i \
+                  -e "s|https\?://deb\.debian\.org/|http://archive.debian.org/|g" {} +
+              export FORCE_UNSAFE_CONFIGURE=1
+              apt-get -o Acquire::Check-Valid-Until=false update
+              apt-get install -y --no-install-recommends \
+                build-essential bison flex gawk gettext texinfo patch perl python3 \
+                libncurses-dev libssl-dev libgmp-dev libmpfr-dev libmpc-dev \
+                unzip rsync bc cpio file wget curl ca-certificates bzip2 \
+                xz-utils gzip
+              make -C src/buildroot \
+                O="$PWD/buildroot-output" \
+                BR2_DEFCONFIG="$PWD/ci/buildroot-armel.config" \
+                defconfig
+              make -C src/buildroot \
+                O="$PWD/buildroot-output" \
+                -j"$(nproc)" \
+                toolchain
+              chown -R "${HOST_UID}:${HOST_GID}" buildroot-output
+            '
+
+      - name: Verify and select fallback Buildroot toolchain
+        if: steps.bootlin.outcome != 'success' || steps.build_bootlin.outcome != 'success'
+        run: |
+          set -euo pipefail
+          gcc_bin="$(find -L "$PWD/buildroot-output/host/bin" -maxdepth 1 -type f \
+            -name '*-gcc' -perm -u+x -print -quit)"
+          if [ -z "$gcc_bin" ]; then
+            echo "Fallback toolchain has no cross gcc" >&2
+            exit 1
+          fi
+          cross="${gcc_bin%gcc}"
+
+          sysroot="$("${cross}gcc" -print-sysroot || true)"
+          if [ -z "$sysroot" ] || [ ! -d "$sysroot" ]; then
+            sysroot="$(find -L "$PWD/buildroot-output/host" -type d -name sysroot -print -quit)"
+          fi
+          if [ -z "$sysroot" ] || [ ! -d "$sysroot" ]; then
+            echo "Fallback toolchain has no sysroot" >&2
+            exit 1
+          fi
+
+          "$GITHUB_WORKSPACE/scripts/verify-toolchain.sh" "$cross" "$sysroot"
+          host="$("${cross}gcc" -dumpmachine)"
+          {
+            echo "CROSS_COMPILE=${cross}"
+            echo "CROSS_HOST=${host}"
+            echo "SYSROOT=${sysroot}"
+          } >> "$GITHUB_ENV"
+          echo "Using verified fallback Buildroot toolchain: ${cross} (${host})"
+
+      - name: Build rtp2httpd with fallback toolchain
+        if: steps.bootlin.outcome != 'success' || steps.build_bootlin.outcome != 'success'
+        env:
+          BUILD_DIR: ${{ github.workspace }}/build
+          PKG_ROOT: ${{ github.workspace }}/build/rtp2httpd-rootfs
+          RTP2HTTPD_SRC: ${{ github.workspace }}/src/rtp2httpd
+          RTP2HTTPD_VERSION: ${{ env.RTP2HTTPD_VERSION }}
+        run: scripts/build-rtp2httpd.sh
+
+      - name: Check binary and staged files
+        env:
+          BUILD_DIR: ${{ github.workspace }}/build
+          PKG_ROOT: ${{ github.workspace }}/build/rtp2httpd-rootfs
+          RTP2HTTPD_VERSION: ${{ env.RTP2HTTPD_VERSION }}
+        run: scripts/check-rtp2httpd.sh
+
+      - name: Create ipk and package index
+        env:
+          PKG_ROOT: ${{ github.workspace }}/build/rtp2httpd-rootfs
+          DIST_DIR: ${{ github.workspace }}/dist
+          RTP2HTTPD_VERSION: ${{ env.RTP2HTTPD_VERSION }}
+          MAINTAINER: ${{ github.repository_owner }}
+        run: scripts/make-ipk-rtp2httpd.sh
+
+      - name: Upload package artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: rtp2httpd-ipk
+          path: dist/
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/rtp2httpd-v')
+    needs: build
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    steps:
+      - name: Download package artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: rtp2httpd-ipk
+          path: dist
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          tag="${GITHUB_REF_NAME}"
+          expected="rtp2httpd-v${RTP2HTTPD_VERSION}-${PKG_RELEASE}"
+          if [ "$tag" != "$expected" ]; then
+            echo "::error::Tag must be ${expected}, got ${tag}"
+            exit 1
+          fi
+
+          ipk="rtp2httpd_${RTP2HTTPD_VERSION}-${PKG_RELEASE}_${PACKAGE_ARCH}.ipk"
+          cat > release-notes.md <<EOF
+          rtp2httpd ${RTP2HTTPD_VERSION}-${PKG_RELEASE} for 32-bit ARM EABI5 soft-float.
+
+          - glibc 2.30 (dynamic): \`libc.so.6\`, \`libm.so.6\`, \`libpthread.so.0\`, \`librt.so.1\`
+          - Built-in web player enabled
+          - OpenWrt ipk architecture: \`${PACKAGE_ARCH}\`
+
+          Install the downloaded package in the target container:
+
+          \`\`\`sh
+          grep ' ${ipk}$' SHA256SUMS | sha256sum -c -
+          opkg install ./${ipk}
+          \`\`\`
+
+          The service is not started automatically. Review \`/etc/config/rtp2httpd\`,
+          verify the binary and service with \`/etc/init.d/rtp2httpd start\`, then test
+          \`/status\` and \`/player\` on the configured listen port.
+          EOF
+
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" dist/* --clobber
+            gh release edit "$tag" \
+              --title "rtp2httpd ${RTP2HTTPD_VERSION}-${PKG_RELEASE}" \
+              --notes-file release-notes.md
+          else
+            gh release create "$tag" dist/* \
+              --verify-tag \
+              --title "rtp2httpd ${RTP2HTTPD_VERSION}-${PKG_RELEASE}" \
+              --notes-file release-notes.md
+          fi

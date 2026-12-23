@@ -1,3 +1,10 @@
+# OpenWrt ARM EABI5 soft-float packages
+
+本仓库包含两个独立构建并发布的 OpenWrt `armel` 包：
+
+- **Dropbear**：见本文档，workflow 为 `.github/workflows/release.yml`，tag 示例 `v2026.95-1`
+- **rtp2httpd**：见 [README-rtp2httpd.md](README-rtp2httpd.md)，workflow 为 `.github/workflows/rtp2httpd-release.yml`，tag 使用 `rtp2httpd-v*`（例如 `rtp2httpd-v3.18.0-1`），避免与 Dropbear 的 `v*` tag 冲突
+
 # Dropbear for OpenWrt (ARM EABI5 soft-float, glibc 2.30)
 
 为运行 OpenWrt 用户态的目标容器构建并发布标准 `dropbear` ipk 包。
