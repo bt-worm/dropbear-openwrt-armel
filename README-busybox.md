@@ -1,0 +1,142 @@
+# BusyBox for OpenWrt (ARMv7-A soft-float, glibc 2.30)
+
+在现有工具链基础上构建并发布包含指定命令集的 `busybox` ipk 包。
+
+## 目标环境
+
+- Linux 4.19.183
+- 32 位 ARMv7-A，ELF EABI5，软浮点，不使用 VFP/NEON
+- glibc 2.30，位于 `/e8clib`
+- OpenWrt opkg，包架构 `armel`
+- 现有系统自带 `/bin/busybox`（旧包 `busybox 1.23.2-1`）；本包会作为同名 `busybox` 包的新版本安装，替换 `/bin/busybox` 并安装新的 applet 符号链接
+
+## 上游源码
+
+使用 BusyBox 官方 release tarball：
+
+```text
+https://busybox.net/downloads/busybox-1.38.0.tar.bz2
+SHA256: 34f9ea6ff8636f2c9241153b9114eefa9e65674a45318ae1ef95bb5f31c53bb2
+```
+
+源码只在 GitHub Actions 临时目录下载并校验 SHA256，不提交到仓库。
+
+## 工作流和 tag
+
+workflow 为 `.github/workflows/busybox-release.yml`，tag 前缀 `busybox-v*`：
+
+```text
+busybox-v1.38.0-1
+```
+
+当前包版本为 `1.38.0-1`：
+
+```sh
+git tag busybox-v1.38.0-1
+git push origin busybox-v1.38.0-1
+```
+
+触发规则：
+
+- 推送 `busybox-v*` tag：构建、校验并创建 GitHub Release
+- `workflow_dispatch`：只构建并上传 Actions artifact，不发布 Release
+
+```sh
+gh workflow run busybox-release.yml --ref main
+```
+
+## 工具链
+
+复用仓库当前的 Buildroot `2020.02.12` ARMv7-A（Cortex-A7）+ EABI + soft-float 工具链（glibc 2.30、Linux 4.19 内核头），使用同一 Actions 缓存。构建和产物检查保持：
+
+- ELF32 小端 ARM、EABI5、soft-float、ARMv7-A（Application profile）
+- 动态解释器 `/lib/ld-linux.so.3`
+- 动态链接目标系统 glibc 2.30，无 RPATH/RUNPATH，无 GLIBC 版本高于 2.30
+- 包内不携带 glibc 或其他运行时库
+
+## 包含的命令
+
+完整清单在 `scripts/busybox-applets.txt`，构建脚本和检查脚本都以该清单为准。当前共 121 个命令，包含：
+
+```text
+[ [[ arping ash awk basename bunzip2 bzcat cat chgrp chmod chown chroot clear cmp cp crond crontab cut date dd devmem df dirname dmesg du echo egrep env expr false fgrep find free fsync fuser getopt grep gunzip gzip head hexdump hostid id ifconfig kill killall less ln logger ls md5sum mkdir mkfifo mknod mktemp mount mv nc netstat nice nslookup pgrep pidof ping ping6 printf ps pstree pwd readlink reset rm rmdir route sed seq sh sleep sort strings sync tail tar tee telnet telnetd test tftp time top touch tr traceroute traceroute6 true umount uname uniq uptime vi wc wget which xargs yes zcat lsof watch timeout realpath blkid nohup setsid iostat mpstat vmstat losetup unzip xz unxz
+```
+
+以下命令经确认可从 BusyBox 包省略，因为 BusyBox 1.38.0 上游不提供对应 applet：
+
+- `lock`
+- `netmsg`
+- `ss`
+
+其中目标旧 BusyBox 1.23.2 曾有 `lock` 和 `netmsg`，但 BusyBox 1.38.0 已不含这些 applet；升级本包后不会保留旧包提供的这两个命令。`ss` 在旧 BusyBox 中也不存在。
+
+`[`、`[[`、`test` 分别由 BusyBox 的 `TEST1`、`TEST2`、`TEST` 配置提供，`sh` 由 `ASH` 和 `SH_IS_ASH` 提供，并启用 `ASH_TEST`、`ASH_BASH_COMPAT` 以支持 shell 内建 `[[ ... ]]`。
+
+## 长选项处理
+
+BusyBox 源码不做修改。使用上游已有的 `CONFIG_LONG_OPTS=y`，并按各命令源码中的原生支持情况处理：
+
+| 命令 | 处理 | 说明 |
+| --- | --- | --- |
+| `date` | 保留上游长选项 | `coreutils/date.c` 在 `ENABLE_LONG_OPTS` 下提供 `--rfc-822`、`--rfc-2822`、`--set`、`--utc`、`--date`、`--reference`；未补写 GNU date 的所有长选项 |
+| `sed` | 保留上游长选项 | `editors/sed.c` 在 `ENABLE_LONG_OPTS` 下提供 `--in-place`、`--regexp-extended`、`--quiet`、`--silent`、`--expression`、`--file`；`--version` 为 BusyBox 兼容输出 |
+| `tar` | 保留长选项 | 启用上游 `CONFIG_FEATURE_TAR_LONG_OPTIONS=y`，并设置 `CONFIG_LONG_OPTS=y` |
+| `ps` | 放弃 GNU 长选项 | 上游无 `applet_long_options`；启用原生 `FEATURE_PS_LONG`/`FEATURE_PS_WIDE` 以支持 `-l`/`-w` 输出选项，不修改源码 |
+| `find` | 放弃 GNU 长选项 | 上游使用单横线选项（如 `-maxdepth`、`-mindepth`），无 GNU `--...` 长选项表；不修改源码 |
+
+## 包内容和布局
+
+使用标准 BusyBox 安装布局：
+
+```text
+/bin/busybox
+/bin/<applet> -> busybox
+/sbin/<applet> -> ../bin/busybox
+/usr/bin/<applet> -> ../../bin/busybox
+/usr/sbin/<applet> -> ../../../bin/busybox
+```
+
+包不包含 `/etc/busybox.conf`、init 脚本、conffiles 或 postinst，不启动任何服务。
+
+control 关键字段：
+
+```text
+Package: busybox
+Version: 1.38.0-1
+Essential: yes
+SourceName: busybox
+License: GPL-2.0-only
+Section: base
+Architecture: armel
+```
+
+## 安装和手动测试
+
+从 GitHub Release 下载 `.ipk`、`SHA256SUMS` 后：
+
+```sh
+grep ' busybox_1.38.0-1_armel.ipk$' SHA256SUMS | sha256sum -c -
+opkg install ./busybox_1.38.0-1_armel.ipk
+```
+
+目标 `/etc/opkg.conf` 已有 `arch armel 100`；如果其他环境缺少该行，可添加或使用 `--force-architecture`。由于目标已有同名旧 `busybox` 包，安装会将其升级/替换；`busybox` 是基础系统包，卸载前请确认不会破坏 `/bin/sh` 等基础命令。
+
+安装后静态检查：
+
+```sh
+ls -l /bin/busybox /bin/sh /usr/bin/date /usr/bin/sed /usr/bin/tar
+ldd /bin/busybox
+/bin/busybox --list | head -20
+```
+
+逐项验证命令可由 `scripts/busybox-applets.txt` 对照，例如：
+
+```sh
+for cmd in awk find grep sed tar ps xz unxz lsof; do command -v "$cmd"; done
+```
+
+不需要自动启动服务；`crond`、`telnetd` 等命令按需手动运行。CI 不运行 QEMU 或冒烟测试，功能验证在目标容器中手动完成。
+
+## 升级版本
+
+修改 `.github/workflows/busybox-release.yml` 中的 `BUSYBOX_VERSION`、`BUSYBOX_TARBALL_URL`、`BUSYBOX_TARBALL_SHA256`、`PKG_RELEASE`，核对 `scripts/busybox-applets.txt` 和 `ci/busybox.config` 所需 applet 均存在，然后推送 `busybox-v<version>-<release>` tag。

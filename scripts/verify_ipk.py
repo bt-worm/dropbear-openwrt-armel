@@ -83,13 +83,13 @@ def read_text(members, name, label):
     return data.decode("utf-8", errors="replace")
 
 
-def check_common_fields(fields, expected_arch, expected_version):
+def check_common_fields(fields, expected_arch, expected_version, expected_section="net"):
     if fields.get("Architecture") != expected_arch:
         fail(f"control Architecture is not {expected_arch}")
     if fields.get("Version") != expected_version:
         fail(f"control Version is not {expected_version}")
-    if fields.get("Section") != "net":
-        fail("control Section is not net")
+    if fields.get("Section") != expected_section:
+        fail(f"control Section is not {expected_section}")
 
 
 def check_required_data(data, executables, files):
@@ -200,6 +200,56 @@ def verify_openssh_sftp_server(control, fields, data):
         fail("wrong symlink target for usr/libexec/sftp-server")
 
 
+def verify_busybox(control, fields, data):
+    if fields.get("Package") != "busybox":
+        fail("control Package is not busybox")
+    if fields.get("Depends"):
+        fail("control Depends must be empty")
+    if fields.get("Essential") != "yes":
+        fail("control Essential is not yes")
+    if fields.get("License") != "GPL-2.0-only":
+        fail("control License is not GPL-2.0-only")
+    if "conffiles" in control:
+        fail("busybox must not contain conffiles")
+    if "postinst" in control:
+        fail("busybox must not contain postinst")
+    if "etc/busybox.conf" in data:
+        fail("busybox must not install /etc/busybox.conf")
+
+    check_required_data(data, ["bin/busybox"], [])
+
+    applets_file = os.path.join(
+        os.path.dirname(os.path.abspath(__file__)), "busybox-applets.txt"
+    )
+    if not os.path.isfile(applets_file):
+        fail(f"missing applet manifest: {applets_file}")
+    with open(applets_file, encoding="utf-8") as handle:
+        applets = [
+            line.strip() for line in handle if line.strip() and not line.startswith("#")
+        ]
+
+    expected_targets = {
+        "bin": "busybox",
+        "sbin": "../bin/busybox",
+        "usr/bin": "../../bin/busybox",
+        "usr/sbin": "../../../bin/busybox",
+    }
+    for applet in applets:
+        found = None
+        for directory in expected_targets:
+            name = f"{directory}/{applet}"
+            if name in data:
+                if found is not None:
+                    fail(f"duplicate applet entry: {applet}")
+                found = (name, directory)
+        if found is None:
+            fail(f"missing requested applet: {applet}")
+        name, directory = found
+        info, _ = data[name]
+        if not info.issym() or info.linkname != expected_targets[directory]:
+            fail(f"wrong applet symlink target for {name}")
+
+
 def main():
     if len(sys.argv) not in (4, 5):
         fail("usage: verify_ipk.py <ipk> <expected-arch> <expected-version> [profile]")
@@ -227,7 +277,8 @@ def main():
         key, value = line.split(":", 1)
         fields[key] = value.strip()
 
-    check_common_fields(fields, expected_arch, expected_version)
+    section = "base" if profile == "busybox" else "net"
+    check_common_fields(fields, expected_arch, expected_version, section)
     data = read_tar_gz(member_map["data.tar.gz"], "data.tar.gz")
 
     if profile == "dropbear":
@@ -236,6 +287,8 @@ def main():
         verify_rtp2httpd(control, fields, data)
     elif profile == "openssh-sftp-server":
         verify_openssh_sftp_server(control, fields, data)
+    elif profile == "busybox":
+        verify_busybox(control, fields, data)
     else:
         fail(f"unknown package profile: {profile}")
 
