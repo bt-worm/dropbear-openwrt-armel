@@ -5,7 +5,7 @@
 - **Dropbear**：见本文档，workflow 为 `.github/workflows/release.yml`，tag 示例 `v2026.95-2`
 - **rtp2httpd**：见 [README-rtp2httpd.md](README-rtp2httpd.md)，workflow 为 `.github/workflows/rtp2httpd-release.yml`，tag 使用 `rtp2httpd-v*`（例如 `rtp2httpd-v3.18.0-2`），避免与 Dropbear 的 `v*` tag 冲突
 - **openssh-sftp-server**：见 [README-openssh-sftp-server.md](README-openssh-sftp-server.md)，workflow 为 `.github/workflows/openssh-sftp-server-release.yml`，tag 使用 `openssh-sftp-server-v*`（例如 `openssh-sftp-server-v10.6p2-2`）
-- **BusyBox**：见 [README-busybox.md](README-busybox.md)，workflow 为 `.github/workflows/busybox-release.yml`，tag 使用 `busybox-v*`（例如 `busybox-v1.38.0-1`）
+- **BusyBox**：见 [README-busybox.md](README-busybox.md)，workflow 为 `.github/workflows/busybox-release.yml`，tag 使用 `busybox-v*`（例如 `busybox-v1.38.0-2`）
 
 # Dropbear for OpenWrt (ARMv7-A EABI5 soft-float, glibc 2.30)
 

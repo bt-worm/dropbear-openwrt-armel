@@ -5,7 +5,7 @@ repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 pkg_root="${PKG_ROOT:?PKG_ROOT must point to the staged package root}"
 dist_dir="${DIST_DIR:-$repo_root/dist}"
 busybox_version="${BUSYBOX_VERSION:-1.38.0}"
-pkg_release="${PKG_RELEASE:-1}"
+pkg_release="${PKG_RELEASE:-2}"
 package_arch="${PACKAGE_ARCH:-armel}"
 maintainer="${MAINTAINER:-BusyBox package maintainers}"
 

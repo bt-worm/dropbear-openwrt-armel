@@ -11,7 +11,7 @@ permissions:
 
 env:
   BUSYBOX_VERSION: "1.38.0"
-  PKG_RELEASE: "1"
+  PKG_RELEASE: "2"
   PACKAGE_ARCH: "armel"
   BUSYBOX_TARBALL_URL: "https://busybox.net/downloads/busybox-1.38.0.tar.bz2"
   BUSYBOX_TARBALL_SHA256: "34f9ea6ff8636f2c9241153b9114eefa9e65674a45318ae1ef95bb5f31c53bb2"
@@ -203,10 +203,10 @@ jobs:
           BusyBox ${BUSYBOX_VERSION}-${PKG_RELEASE} for ARMv7-A EABI5 soft-float.
 
           - Dynamic glibc 2.30 runtime libraries
-          - 121 requested applets enabled
-          - Upstream long options preserved for \`date\`, \`sed\`, and \`tar\` via \`CONFIG_LONG_OPTS\`
-          - \`ps\` and \`find\` use BusyBox-native short options; no source patches were applied
-          - Upstream BusyBox 1.38.0 does not provide \`lock\`, \`netmsg\`, or \`ss\`; those commands are omitted
+          - 123 applets enabled: all 109 applets from the target's current BusyBox plus 14 additional requested applets
+          - OpenWrt patches 210-add_netmsg_util.patch and 220-add_lock_util.patch add \`netmsg\` and \`lock\`
+          - All applicable upstream long-option support enabled: \`CONFIG_LONG_OPTS\`, per-applet \`FEATURE_*_LONG_OPTIONS\`, \`FEATURE_GETOPT_LONG\`, and \`FEATURE_PS_LONG\`/\`FEATURE_PS_WIDE\`
+          - \`find\` has no GNU long-option table; \`ss\` is not provided by BusyBox upstream or OpenWrt BusyBox and remains omitted
           - OpenWrt ipk architecture: \`${PACKAGE_ARCH}\`
 
           Install the downloaded package in the target container:

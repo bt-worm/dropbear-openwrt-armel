@@ -47,6 +47,7 @@ kill
 killall
 less
 ln
+lock
 logger
 ls
 md5sum
@@ -57,6 +58,7 @@ mktemp
 mount
 mv
 nc
+netmsg
 netstat
 nice
 nslookup

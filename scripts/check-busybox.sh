@@ -19,9 +19,13 @@ fail() {
 [ ! -e "$pkg_root/etc/busybox.conf" ] || fail "package must not install /etc/busybox.conf"
 
 for symbol in CONFIG_BUSYBOX CONFIG_LONG_OPTS CONFIG_FEATURE_TAR_LONG_OPTIONS \
-    CONFIG_FEATURE_PS_LONG CONFIG_FEATURE_PS_WIDE CONFIG_ASH \
-    CONFIG_SH_IS_ASH CONFIG_ASH_BASH_COMPAT CONFIG_ASH_TEST \
-    CONFIG_TEST CONFIG_TEST1 CONFIG_TEST2 CONFIG_INSTALL_APPLET_SYMLINKS; do
+    CONFIG_FEATURE_CP_LONG_OPTIONS CONFIG_FEATURE_CHOWN_LONG_OPTIONS \
+    CONFIG_FEATURE_GETOPT_LONG CONFIG_FEATURE_GUNZIP_LONG_OPTIONS \
+    CONFIG_FEATURE_GZIP_LONG_OPTIONS CONFIG_FEATURE_NSLOOKUP_LONG_OPTIONS \
+    CONFIG_FEATURE_WGET_LONG_OPTIONS CONFIG_FEATURE_PS_LONG \
+    CONFIG_FEATURE_PS_WIDE CONFIG_ASH CONFIG_SH_IS_ASH \
+    CONFIG_ASH_BASH_COMPAT CONFIG_ASH_TEST CONFIG_TEST CONFIG_TEST1 \
+    CONFIG_TEST2 CONFIG_INSTALL_APPLET_SYMLINKS CONFIG_LOCK CONFIG_NETMSG; do
     grep -qx "${symbol}=y" "$config_file" || fail "required config symbol is not enabled: $symbol"
 done
 for symbol in CONFIG_STATIC CONFIG_FEATURE_SUID CONFIG_FEATURE_SUID_CONFIG CONFIG_TIME64; do
@@ -137,4 +141,4 @@ while IFS= read -r applet; do
         fail "applet symlink $found points to '$target', expected '$expected'"
 done < "$applet_list"
 
-echo "BusyBox checks passed: ARMv7-A EABI5 soft-float, glibc <= 2.30, ${applet_count} applets, upstream long-option config"
+echo "BusyBox checks passed: ARMv7-A EABI5 soft-float, glibc <= 2.30, ${applet_count} applets, OpenWrt lock/netmsg patches, all applicable long options enabled"
