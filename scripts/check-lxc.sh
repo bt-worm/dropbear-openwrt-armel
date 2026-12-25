@@ -194,7 +194,7 @@ while IFS= read -r -d '' file; do
         [ -n "$lib" ] || continue
         seen_needed["$lib"]=1
         case "$lib" in
-            ld-linux.so.3|libc.so.6|libm.so.6|libpthread.so.0|librt.so.1|libdl.so.2|libutil.so.1|libresolv.so.2|libcrypt.so.1|libcap.so.2|libdbus-1.so.3|libcrypto.so.1.1|libssl.so.1.1|liblxc.so.1)
+            ld-linux.so.3|libc.so.6|libm.so.6|libpthread.so.0|librt.so.1|libdl.so.2|libutil.so.1|libresolv.so.2|libcrypt.so.1|libgcc_s.so.1|libcap.so.2|libdbus-1.so.3|libcrypto.so.1.1|libssl.so.1.1|liblxc.so.1)
                 ;;
             *)
                 fail "unexpected shared library dependency '$lib' in $file"

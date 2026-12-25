@@ -12,6 +12,7 @@
   - `libdbus-1.so.3`（dbus 1.12.26）及其自身依赖（例如 `libexpat.so.1`）
   - `libcrypto.so.1.1`、`libssl.so.1.1`（OpenSSL 1.1.1k）
   - glibc 2.30 组件：`libpthread.so.0`、`librt.so.1`、`libdl.so.2`、`libutil.so.1`、`libm.so.6`
+  - `libgcc_s.so.1`
 
 ## 源码版本
 

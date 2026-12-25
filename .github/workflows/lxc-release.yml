@@ -275,7 +275,7 @@ jobs:
           - libseccomp, libselinux, libpam-cgfs, AppArmor, and documentation disabled
           - ZFS, Btrfs, and LVM storage backends have no upstream build-time disable switch in LXC 6.0.6 and require no extra linked libraries; they are left as upstream built-in runtime code
           - Lua and Python bindings are not built by LXC 6.0.6's core build
-          - Links against target-provided \`libcap.so.2\`, \`libdbus-1.so.3\`, \`libcrypto.so.1.1\`/\`libssl.so.1.1\` (OpenSSL 1.1.1k), and glibc 2.30 libraries
+          - Links against target-provided \`libcap.so.2\`, \`libdbus-1.so.3\`, \`libcrypto.so.1.1\`/\`libssl.so.1.1\` (OpenSSL 1.1.1k), \`libgcc_s.so.1\`, and glibc 2.30 libraries
           - Not an OpenWrt ipk; the tarball top level maps directly to \`/opt/upt/apps/lxc\` (\`bin/\`, \`sbin/\`, \`lib/\`, \`libexec/\`, \`etc/\`, \`share/\`, \`var/\`)
           - Default lxcpath is \`/opt/upt/apps/lxc/var/lib/lxc\`; sysconfdir is \`/opt/upt/apps/lxc/etc\`
 
