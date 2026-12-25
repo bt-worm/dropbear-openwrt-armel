@@ -222,7 +222,8 @@ while IFS= read -r -d '' file; do
     for path in "$build_dir" "${SYSROOT:-}" "/home/runner/work"; do
         [ -n "$path" ] || continue
         if grep -Fq "$path" <<< "$binary_strings"; then
-            fail "binary embeds build path '$path': $file"
+            matches="$(grep -F "$path" <<< "$binary_strings" | head -5 | tr '\n' ' ')"
+            fail "binary embeds build path '$path' in $file: $matches"
         fi
     done
 done < <(find "$pkg_root" -type f -print0)
