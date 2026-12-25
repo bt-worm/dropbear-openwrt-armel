@@ -226,6 +226,7 @@ while IFS= read -r -d '' file; do
             {
                 echo "check-lxc.sh: binary embeds build path '$path' in $file: $matches"
                 strings -t x "$file" | grep -F "$path" | head -3 || true
+                readelf -dW "$file" >&2 || true
                 readelf -SW "$file" | grep -E '\.(rodata|dynstr|strtab|comment|debug|data|text|note|interp|dynamic)' || true
             } >&2
             exit 1
