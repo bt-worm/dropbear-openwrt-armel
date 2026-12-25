@@ -195,10 +195,17 @@ copy_src "$openssl_src" "$work/openssl"
 
 cat > "$pkg_config_wrapper" <<EOF
 #!/bin/sh
-PKG_CONFIG_SYSROOT_DIR="$deps_stage" \\
-PKG_CONFIG_LIBDIR="$deps_stage/usr/lib/pkgconfig:$deps_stage/usr/share/pkgconfig" \\
-PKG_CONFIG_PATH="" \\
-exec "$pkg_config_bin" "\$@"
+export PKG_CONFIG_SYSROOT_DIR="$deps_stage"
+export PKG_CONFIG_LIBDIR="$deps_stage/usr/lib/pkgconfig:$deps_stage/usr/share/pkgconfig"
+export PKG_CONFIG_PATH=""
+case " \$* " in
+    *" --libs"*|*" --ldflags"*)
+        "$pkg_config_bin" "\$@" | sed -E 's/(^| )-L[^ ]+//g; s/  +/ /g; s/^ //; s/ \$//'
+        ;;
+    *)
+        exec "$pkg_config_bin" "\$@"
+        ;;
+esac
 EOF
 chmod 0755 "$pkg_config_wrapper"
 
