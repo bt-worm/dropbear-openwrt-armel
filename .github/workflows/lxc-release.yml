@@ -1,0 +1,301 @@
+name: Build and release LXC
+
+on:
+  push:
+    tags:
+      - "lxc-v*"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  LXC_VERSION: "6.0.6"
+  PKG_RELEASE: "1"
+  PREFIX: "/opt/upt/apps/lxc"
+  LXC_TARBALL_URL: "https://github.com/lxc/lxc/releases/download/v6.0.6/lxc-6.0.6.tar.gz"
+  LXC_TARBALL_SHA256: "b0ba4537258d2b848fd07dedb1044dab132de3fb3f1976d240da40a7dee1b8cf"
+  LIBCAP_VERSION: "2.43"
+  LIBCAP_TARBALL_URL: "https://www.kernel.org/pub/linux/libs/security/linux-privs/libcap2/libcap-2.43.tar.xz"
+  LIBCAP_TARBALL_SHA256: "512a0e5fc4c1e06d472a20da26aa96a9b9bf2a26b23f094f77f1b8da56cc427f"
+  DBUS_VERSION: "1.12.26"
+  DBUS_TARBALL_URL: "https://dbus.freedesktop.org/releases/dbus/dbus-1.12.26.tar.gz"
+  DBUS_TARBALL_SHA256: "8fb4917f5a253d7f9dd928419f5d85726616f92327c6ccc78ec07fb8a0a39f44"
+  EXPAT_VERSION: "2.2.10"
+  EXPAT_TARBALL_URL: "https://github.com/libexpat/libexpat/releases/download/R_2_2_10/expat-2.2.10.tar.bz2"
+  EXPAT_TARBALL_SHA256: "b2c160f1b60e92da69de8e12333096aeb0c3bf692d41c60794de278af72135a5"
+  OPENSSL_VERSION: "1.1.1k"
+  OPENSSL_TARBALL_URL: "https://www.openssl.org/source/old/1.1.1/openssl-1.1.1k.tar.gz"
+  OPENSSL_TARBALL_SHA256: "892a0875b9872acd04a9fde79b1f943075d5ea162415de3047c327df33fbaee5"
+  BUILDROOT_COMMIT: "1a6bd98fa87996f50f42a27857a9e9f029cc83e0"
+  BUILDROOT_TOOLCHAIN_REV: "2"
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 180
+    steps:
+      - name: Checkout package repository
+        uses: actions/checkout@v4
+
+      - name: Validate release tag
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          set -euo pipefail
+          expected="lxc-v${LXC_VERSION}-${PKG_RELEASE}"
+          if [ "${GITHUB_REF_NAME}" != "$expected" ]; then
+            echo "::error::Tag must be ${expected}, got ${GITHUB_REF_NAME}"
+            exit 1
+          fi
+
+      - name: Set SOURCE_DATE_EPOCH
+        run: |
+          epoch="$(git log -1 --format=%ct)"
+          echo "SOURCE_DATE_EPOCH=${epoch}" >> "$GITHUB_ENV"
+
+      - name: Restore Buildroot toolchain cache
+        id: buildroot_cache
+        uses: actions/cache@v4
+        with:
+          path: buildroot-output/host
+          key: buildroot-${{ env.BUILDROOT_COMMIT }}-${{ env.BUILDROOT_TOOLCHAIN_REV }}-${{ hashFiles('ci/buildroot-armel.config') }}
+
+      - name: Checkout Buildroot source
+        if: steps.buildroot_cache.outputs.cache-hit != 'true'
+        uses: actions/checkout@v4
+        with:
+          repository: buildroot/buildroot
+          ref: ${{ env.BUILDROOT_COMMIT }}
+          path: src/buildroot
+          fetch-depth: 1
+
+      - name: Build Buildroot ARMv7-A soft-float toolchain
+        if: steps.buildroot_cache.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          command -v docker >/dev/null 2>&1 || {
+            echo "docker is required for the Buildroot toolchain" >&2
+            exit 1
+          }
+          # Buildroot 2020.02 host tools (notably host-m4 1.4.18) do not
+          # compile against glibc 2.34+ on the runner. Build inside Debian
+          # bullseye (glibc 2.31), mounting the workspace at the identical
+          # absolute path so the generated toolchain remains relocatable.
+          docker run --rm \
+            -v "$PWD:$PWD" \
+            -w "$PWD" \
+            -e HOST_UID="$(id -u)" \
+            -e HOST_GID="$(id -g)" \
+            debian:bullseye \
+            bash -euo pipefail -c '
+              export DEBIAN_FRONTEND=noninteractive
+              find /etc/apt -type f \( -name "*.list" -o -name "*.sources" \) \
+                -exec sed -i \
+                  -e "s|https\?://deb\.debian\.org/|http://archive.debian.org/|g" {} +
+              export FORCE_UNSAFE_CONFIGURE=1
+              apt-get -o Acquire::Check-Valid-Until=false update
+              apt-get install -y --no-install-recommends \
+                build-essential bison flex gawk gettext texinfo patch perl python3 \
+                libncurses-dev libssl-dev libgmp-dev libmpfr-dev libmpc-dev \
+                unzip rsync bc cpio file wget curl ca-certificates bzip2 \
+                xz-utils gzip
+              make -C src/buildroot \
+                O="$PWD/buildroot-output" \
+                BR2_DEFCONFIG="$PWD/ci/buildroot-armel.config" \
+                defconfig
+              make -C src/buildroot \
+                O="$PWD/buildroot-output" \
+                -j"$(nproc)" \
+                toolchain
+              chown -R "${HOST_UID}:${HOST_GID}" buildroot-output
+            '
+
+      - name: Verify and select Buildroot ARMv7-A soft-float toolchain
+        run: |
+          set -euo pipefail
+          gcc_bin="$(find -L "$PWD/buildroot-output/host/bin" -maxdepth 1 -type f \
+            -name '*-gcc' -perm -u+x -print -quit)"
+          if [ -z "$gcc_bin" ]; then
+            echo "Buildroot toolchain has no cross gcc" >&2
+            exit 1
+          fi
+          cross="${gcc_bin%gcc}"
+
+          sysroot="$("${cross}gcc" -print-sysroot || true)"
+          if [ -z "$sysroot" ] || [ ! -d "$sysroot" ]; then
+            sysroot="$(find -L "$PWD/buildroot-output/host" -type d -name sysroot -print -quit)"
+          fi
+          if [ -z "$sysroot" ] || [ ! -d "$sysroot" ]; then
+            echo "Buildroot toolchain has no sysroot" >&2
+            exit 1
+          fi
+
+          "$GITHUB_WORKSPACE/scripts/verify-toolchain.sh" "$cross" "$sysroot"
+          host="$("${cross}gcc" -dumpmachine)"
+          {
+            echo "CROSS_COMPILE=${cross}"
+            echo "CROSS_HOST=${host}"
+            echo "SYSROOT=${sysroot}"
+          } >> "$GITHUB_ENV"
+          echo "Using verified Buildroot ARMv7-A soft-float toolchain: ${cross} (${host})"
+
+      - name: Install host build tools
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential binutils pkg-config meson ninja-build gperf \
+            autoconf automake libtool bison flex perl python3 \
+            ca-certificates curl wget file xz-utils bzip2 gzip tar
+          meson --version
+          ninja --version
+          pkg-config --version
+
+      - name: Download LXC and build-only dependencies
+        run: |
+          set -euo pipefail
+          dest="${RUNNER_TEMP}/lxc-source"
+          rm -rf "$dest"
+          mkdir -p "$dest" src
+
+          fetch() {
+            local url="$1" sha="$2" file="$3"
+            curl -fsSL --retry 3 --retry-delay 5 -o "$dest/$file" "$url"
+            printf '%s  %s\n' "$sha" "$dest/$file" | sha256sum -c -
+          }
+
+          fetch "$LXC_TARBALL_URL" "$LXC_TARBALL_SHA256" lxc.tar.gz
+          tar -xzf "$dest/lxc.tar.gz" -C src
+          [ -f "src/lxc-${LXC_VERSION}/meson.build" ] || {
+            echo "LXC source tarball has no expected meson.build" >&2
+            exit 1
+          }
+
+          fetch "$LIBCAP_TARBALL_URL" "$LIBCAP_TARBALL_SHA256" libcap.tar.xz
+          tar -xJf "$dest/libcap.tar.xz" -C src
+          [ -f "src/libcap-${LIBCAP_VERSION}/libcap/Makefile" ] || {
+            echo "libcap source tarball has no expected libcap/Makefile" >&2
+            exit 1
+          }
+
+          fetch "$DBUS_TARBALL_URL" "$DBUS_TARBALL_SHA256" dbus.tar.gz
+          tar -xzf "$dest/dbus.tar.gz" -C src
+          [ -f "src/dbus-${DBUS_VERSION}/configure" ] || {
+            echo "dbus source tarball has no expected configure" >&2
+            exit 1
+          }
+
+          fetch "$EXPAT_TARBALL_URL" "$EXPAT_TARBALL_SHA256" expat.tar.bz2
+          tar -xjf "$dest/expat.tar.bz2" -C src
+          [ -f "src/expat-${EXPAT_VERSION}/configure" ] || {
+            echo "expat source tarball has no expected configure" >&2
+            exit 1
+          }
+
+          fetch "$OPENSSL_TARBALL_URL" "$OPENSSL_TARBALL_SHA256" openssl.tar.gz
+          tar -xzf "$dest/openssl.tar.gz" -C src
+          [ -f "src/openssl-${OPENSSL_VERSION}/Configure" ] || {
+            echo "OpenSSL source tarball has no expected Configure" >&2
+            exit 1
+          }
+
+      - name: Build LXC and stage files
+        env:
+          BUILD_DIR: ${{ github.workspace }}/build
+          PKG_ROOT: ${{ github.workspace }}/build/lxc-rootfs
+          LXC_SRC: ${{ github.workspace }}/src/lxc-${{ env.LXC_VERSION }}
+          LIBCAP_SRC: ${{ github.workspace }}/src/libcap-${{ env.LIBCAP_VERSION }}
+          DBUS_SRC: ${{ github.workspace }}/src/dbus-${{ env.DBUS_VERSION }}
+          EXPAT_SRC: ${{ github.workspace }}/src/expat-${{ env.EXPAT_VERSION }}
+          OPENSSL_SRC: ${{ github.workspace }}/src/openssl-${{ env.OPENSSL_VERSION }}
+          LXC_VERSION: ${{ env.LXC_VERSION }}
+          LIBCAP_VERSION: ${{ env.LIBCAP_VERSION }}
+          DBUS_VERSION: ${{ env.DBUS_VERSION }}
+          EXPAT_VERSION: ${{ env.EXPAT_VERSION }}
+          OPENSSL_VERSION: ${{ env.OPENSSL_VERSION }}
+          PREFIX: ${{ env.PREFIX }}
+        run: scripts/build-lxc.sh
+
+      - name: Check binary, config, and runtime layout
+        env:
+          BUILD_DIR: ${{ github.workspace }}/build
+          PKG_ROOT: ${{ github.workspace }}/build/lxc-rootfs
+          LXC_VERSION: ${{ env.LXC_VERSION }}
+          PREFIX: ${{ env.PREFIX }}
+        run: scripts/check-lxc.sh
+
+      - name: Create tarball and checksum
+        env:
+          PKG_ROOT: ${{ github.workspace }}/build/lxc-rootfs
+          DIST_DIR: ${{ github.workspace }}/dist
+          LXC_VERSION: ${{ env.LXC_VERSION }}
+          PKG_RELEASE: ${{ env.PKG_RELEASE }}
+        run: scripts/make-tarball-lxc.sh
+
+      - name: Upload package artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: lxc-tar
+          path: dist/
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/lxc-v')
+    needs: build
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    steps:
+      - name: Download package artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: lxc-tar
+          path: dist
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          tag="${GITHUB_REF_NAME}"
+          expected="lxc-v${LXC_VERSION}-${PKG_RELEASE}"
+          if [ "$tag" != "$expected" ]; then
+            echo "::error::Tag must be ${expected}, got ${tag}"
+            exit 1
+          fi
+
+          tar_name="lxc-${LXC_VERSION}-${PKG_RELEASE}-armv7a-softfloat.tar.gz"
+          cat > release-notes.md <<EOF
+          LXC ${LXC_VERSION}-${PKG_RELEASE} for ARMv7-A EABI5 soft-float.
+
+          - Built with the Buildroot 2020.02.12 ARMv7-A soft-float glibc 2.30 toolchain
+          - Cgroup v1 support retained, libcap enabled, tools-multicall enabled, and separate lxc-* tools also installed
+          - Privileged containers, directory rootfs, veth, bridge, and macvlan support retained
+          - libseccomp, libselinux, libpam-cgfs, AppArmor, and documentation disabled
+          - ZFS, Btrfs, and LVM storage backends have no upstream build-time disable switch in LXC 6.0.6 and require no extra linked libraries; they are left as upstream built-in runtime code
+          - Lua and Python bindings are not built by LXC 6.0.6's core build
+          - Links against target-provided \`libcap.so.2\`, \`libdbus-1.so.3\`, \`libcrypto.so.1.1\`/\`libssl.so.1.1\` (OpenSSL 1.1.1k), and glibc 2.30 libraries
+          - Not an OpenWrt ipk; the tarball top level maps directly to \`/opt/upt/apps/lxc\` (\`bin/\`, \`sbin/\`, \`lib/\`, \`libexec/\`, \`etc/\`, \`share/\`, \`var/\`)
+          - Default lxcpath is \`/opt/upt/apps/lxc/var/lib/lxc\`; sysconfdir is \`/opt/upt/apps/lxc/etc\`
+
+          Install in the target container:
+
+          \`\`\`sh
+          sha256sum -c SHA256SUMS
+          mkdir -p /opt/upt/apps/lxc
+          tar -xzf ${tar_name} -C /opt/upt/apps/lxc
+          \`\`\`
+          EOF
+
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" dist/* --clobber
+            gh release edit "$tag" \
+              --title "LXC ${LXC_VERSION}-${PKG_RELEASE}" \
+              --notes-file release-notes.md
+          else
+            gh release create "$tag" dist/* \
+              --verify-tag \
+              --title "LXC ${LXC_VERSION}-${PKG_RELEASE}" \
+              --notes-file release-notes.md
+          fi
