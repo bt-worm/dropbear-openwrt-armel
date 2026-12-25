@@ -226,7 +226,7 @@ endian = 'little'
 
 [built-in options]
 c_args = ['--sysroot=${sysroot}', '-march=armv7-a', '-mfloat-abi=soft', '-ffile-prefix-map=${work}/lxc=lxc', '-I${deps_stage}/usr/include']
-c_link_args = ['--sysroot=${sysroot}', '-L${deps_stage}/usr/lib', '-Wl,-rpath,\$ORIGIN:\$ORIGIN/../lib:\$ORIGIN/../../lib', '-Wl,--enable-new-dtags', '-Wl,-rpath-link=${deps_stage}/usr/lib:${sysroot}/lib:${sysroot}/usr/lib']
+c_link_args = ['--sysroot=${sysroot}', '-L${deps_stage}/usr/lib', '-Wl,-rpath,\$ORIGIN:\$ORIGIN/../lib:\$ORIGIN/../../lib', '-Wl,--enable-new-dtags', '-Wl,-rpath-link=${deps_stage}/usr/lib:${sysroot}/lib:${sysroot}/usr/lib', '-Wl,--as-needed']
 EOF
 
 meson setup "$lxc_build" "$work/lxc" \
