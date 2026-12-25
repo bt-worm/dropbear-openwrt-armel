@@ -11,7 +11,7 @@ permissions:
 
 env:
   BUSYBOX_VERSION: "1.38.0"
-  PKG_RELEASE: "2"
+  PKG_RELEASE: "3"
   PACKAGE_ARCH: "armel"
   BUSYBOX_TARBALL_URL: "https://busybox.net/downloads/busybox-1.38.0.tar.bz2"
   BUSYBOX_TARBALL_SHA256: "34f9ea6ff8636f2c9241153b9114eefa9e65674a45318ae1ef95bb5f31c53bb2"
@@ -203,9 +203,11 @@ jobs:
           BusyBox ${BUSYBOX_VERSION}-${PKG_RELEASE} for ARMv7-A EABI5 soft-float.
 
           - Dynamic glibc 2.30 runtime libraries
-          - 123 applets enabled: all 109 applets from the target's current BusyBox plus 14 additional requested applets
+          - 143 applets enabled: all 109 applets from the target's current BusyBox plus 34 additional requested applets
+          - New in this release: \`insmod klogd lsmod modprobe passwd pivot_root reboot rmmod run-parts setlogcons start-stop-daemon sysctl switch_root syslogd ubiattach ubidetach vconfig watchdog mdev printenv\`
           - OpenWrt patches 210-add_netmsg_util.patch and 220-add_lock_util.patch add \`netmsg\` and \`lock\`
-          - All applicable upstream long-option support enabled: \`CONFIG_LONG_OPTS\`, per-applet \`FEATURE_*_LONG_OPTIONS\`, \`FEATURE_GETOPT_LONG\`, and \`FEATURE_PS_LONG\`/\`FEATURE_PS_WIDE\`
+          - Full modprobe implementation enabled (not the simplified modutils), including \`--show-depends\`
+          - All applicable upstream long-option support enabled, including \`run-parts\` and \`start-stop-daemon\`, plus \`CONFIG_LONG_OPTS\`, per-applet \`FEATURE_*_LONG_OPTIONS\`, \`FEATURE_GETOPT_LONG\`, and \`FEATURE_PS_LONG\`/\`FEATURE_PS_WIDE\`
           - \`find\` has no GNU long-option table; \`ss\` is not provided by BusyBox upstream or OpenWrt BusyBox and remains omitted
           - OpenWrt ipk architecture: \`${PACKAGE_ARCH}\`
 

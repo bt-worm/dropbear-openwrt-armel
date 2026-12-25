@@ -31,14 +31,14 @@ SHA256: 34f9ea6ff8636f2c9241153b9114eefa9e65674a45318ae1ef95bb5f31c53bb2
 workflow 为 `.github/workflows/busybox-release.yml`，tag 前缀 `busybox-v*`：
 
 ```text
-busybox-v1.38.0-2
+busybox-v1.38.0-3
 ```
 
-当前包版本为 `1.38.0-2`：
+当前包版本为 `1.38.0-3`：
 
 ```sh
-git tag busybox-v1.38.0-2
-git push origin busybox-v1.38.0-2
+git tag busybox-v1.38.0-3
+git push origin busybox-v1.38.0-3
 ```
 
 触发规则：
@@ -61,13 +61,15 @@ gh workflow run busybox-release.yml --ref main
 
 ## 包含的命令
 
-完整清单在 `scripts/busybox-applets.txt`，构建脚本和检查脚本都以该清单为准。当前共 123 个命令，包含：
+完整清单在 `scripts/busybox-applets.txt`，构建脚本和检查脚本都以该清单为准。当前共 143 个命令，包含：
 
 ```text
-[ [[ arping ash awk basename bunzip2 bzcat cat chgrp chmod chown chroot clear cmp cp crond crontab cut date dd devmem df dirname dmesg du echo egrep env expr false fgrep find free fsync fuser getopt grep gunzip gzip head hexdump hostid id ifconfig kill killall less ln lock logger ls md5sum mkdir mkfifo mknod mktemp mount mv nc netmsg netstat nice nslookup pgrep pidof ping ping6 printf ps pstree pwd readlink reset rm rmdir route sed seq sh sleep sort strings sync tail tar tee telnet telnetd test tftp time top touch tr traceroute traceroute6 true umount uname uniq uptime vi wc wget which xargs yes zcat lsof watch timeout realpath blkid nohup setsid iostat mpstat vmstat losetup unzip xz unxz
+[ [[ arping ash awk basename bunzip2 bzcat cat chgrp chmod chown chroot clear cmp cp crond crontab cut date dd devmem df dirname dmesg du echo egrep env expr false fgrep find free fsync fuser getopt grep gunzip gzip head hexdump hostid id ifconfig kill killall less ln lock logger ls md5sum mkdir mkfifo mknod mktemp mount mv nc netmsg netstat nice nslookup pgrep pidof ping ping6 printf ps pstree pwd readlink reset rm rmdir route sed seq sh sleep sort strings sync tail tar tee telnet telnetd test tftp time top touch tr traceroute traceroute6 true umount uname uniq uptime vi wc wget which xargs yes zcat lsof watch timeout realpath blkid nohup setsid iostat mpstat vmstat losetup unzip xz unxz insmod klogd lsmod modprobe passwd pivot_root reboot rmmod run-parts setlogcons start-stop-daemon sysctl switch_root syslogd ubiattach ubidetach vconfig watchdog mdev printenv
 ```
 
-该清单完整覆盖目标主机当前 BusyBox 1.23.2 的全部 109 个 applet，并额外包含最初要求的 14 个 applet。`lock` 和 `netmsg` 不是 BusyBox 1.38.0 上游 applet，由 OpenWrt 的 210/220 补丁提供。最初要求中的 `ss` 不在 BusyBox 上游或 OpenWrt BusyBox 中，仍然省略。
+该清单完整覆盖目标主机当前 BusyBox 1.23.2 的全部 109 个 applet，并额外包含最初要求的 14 个 applet 和后续追加的 20 个 applet（`insmod klogd lsmod modprobe passwd pivot_root reboot rmmod run-parts setlogcons start-stop-daemon sysctl switch_root syslogd ubiattach ubidetach vconfig watchdog mdev printenv`）。`lock` 和 `netmsg` 不是 BusyBox 1.38.0 上游 applet，由 OpenWrt 的 210/220 补丁提供。最初要求中的 `ss` 不在 BusyBox 上游或 OpenWrt BusyBox 中，仍然省略。
+
+追加 applet 的功能配置按上游默认值开启：完整版 `modprobe`（非 `MODPROBE_SMALL`，支持 `modules.dep`、`modules.alias`、`modules.symbols`、黑名单和 `--show-depends`）、`mdev` 的 `/etc/mdev.conf`/重命名/命令执行/固件加载/守护模式、`syslogd` 的日志轮转/远程日志/重复过滤/`syslog.conf`、`klogd` 的 `klogctl` 接口，以及 `run-parts` 和 `start-stop-daemon` 的附加选项。
 
 `[`、`[[`、`test` 分别由 BusyBox 的 `TEST1`、`TEST2`、`TEST` 配置提供，`sh` 由 `ASH` 和 `SH_IS_ASH` 提供，并启用 `ASH_TEST`、`ASH_BASH_COMPAT` 以支持 shell 内建 `[[ ... ]]`。
 
@@ -76,12 +78,13 @@ gh workflow run busybox-release.yml --ref main
 除 OpenWrt 的 210/220 补丁外不修改 BusyBox 源码；所有包内 applet 只要上游提供可配置的长选项支持，均已开启：
 
 - `CONFIG_LONG_OPTS=y`：启用 `getopt32long` 及 `ENABLE_LONG_OPTS` 控制的 applet 长选项，包括 `env`、`mkdir`、`mv`、`grep`/`egrep`/`fgrep`、`xargs`、`cmp`、`ls`、`cut`、`date`、`sed`、`rmdir`、`touch`、`uname`、`mktemp` 等
-- 逐 applet 长选项配置全部开启：`CONFIG_FEATURE_CP_LONG_OPTIONS=y`、`CONFIG_FEATURE_CHOWN_LONG_OPTIONS=y`、`CONFIG_FEATURE_GZIP_LONG_OPTIONS=y`、`CONFIG_FEATURE_GUNZIP_LONG_OPTIONS=y`、`CONFIG_FEATURE_TAR_LONG_OPTIONS=y`、`CONFIG_FEATURE_NSLOOKUP_LONG_OPTIONS=y`、`CONFIG_FEATURE_WGET_LONG_OPTIONS=y`
+- 逐 applet 长选项配置全部开启：`CONFIG_FEATURE_CP_LONG_OPTIONS=y`、`CONFIG_FEATURE_CHOWN_LONG_OPTIONS=y`、`CONFIG_FEATURE_GZIP_LONG_OPTIONS=y`、`CONFIG_FEATURE_GUNZIP_LONG_OPTIONS=y`、`CONFIG_FEATURE_TAR_LONG_OPTIONS=y`、`CONFIG_FEATURE_NSLOOKUP_LONG_OPTIONS=y`、`CONFIG_FEATURE_WGET_LONG_OPTIONS=y`、`CONFIG_FEATURE_RUN_PARTS_LONG_OPTIONS=y`、`CONFIG_FEATURE_START_STOP_DAEMON_LONG_OPTIONS=y`
+- `modprobe` 使用完整实现并启用 `FEATURE_GETOPT_LONG`/`LONG_OPTS` 提供的 `--show-depends`；`insmod`、`rmmod`、`lsmod` 上游没有 `--...` 长选项表
 - `CONFIG_FEATURE_GETOPT_LONG=y`：启用 `getopt` 的长选项支持
 - `CONFIG_FEATURE_PS_LONG=y`、`CONFIG_FEATURE_PS_WIDE=y`：启用 `ps` 原生 `-l`/`-w` 输出选项；`ps` 上游没有 GNU `--...` 长选项表
 - `find` 上游使用单横线选项（如 `-maxdepth`、`-mindepth`），没有 GNU `--...` 长选项表，无法仅通过配置开启
 
-未包含在包内的 applet（如 `diff`、`bc`、`install`、`ipcalc`、`ftpget`/`ftpput`、`run-parts`、`setconsole`、`start-stop-daemon`）不启用，其长选项配置不适用于本包。
+未包含在包内的 applet（如 `diff`、`bc`、`install`、`ipcalc`、`ftpget`/`ftpput`、`setconsole`）不启用，其长选项配置不适用于本包。
 
 ## 包内容和布局
 
@@ -101,7 +104,7 @@ control 关键字段：
 
 ```text
 Package: busybox
-Version: 1.38.0-2
+Version: 1.38.0-3
 Essential: yes
 SourceName: busybox
 License: GPL-2.0-only
@@ -114,8 +117,8 @@ Architecture: armel
 从 GitHub Release 下载 `.ipk`、`SHA256SUMS` 后：
 
 ```sh
-grep ' busybox_1.38.0-2_armel.ipk$' SHA256SUMS | sha256sum -c -
-opkg install ./busybox_1.38.0-2_armel.ipk
+grep ' busybox_1.38.0-3_armel.ipk$' SHA256SUMS | sha256sum -c -
+opkg install ./busybox_1.38.0-3_armel.ipk
 ```
 
 目标 `/etc/opkg.conf` 已有 `arch armel 100`；如果其他环境缺少该行，可添加或使用 `--force-architecture`。由于目标已有同名旧 `busybox` 包，安装会将其升级/替换；`busybox` 是基础系统包，卸载前请确认不会破坏 `/bin/sh` 等基础命令。
