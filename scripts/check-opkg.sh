@@ -103,7 +103,7 @@ binary_strings="$(strings "$bin")"
 grep -Fq 'opkg version %s' <<< "$binary_strings" || fail "missing opkg version string"
 grep -Fq '/usr/sbin/opkg-key' <<< "$binary_strings" || fail "usign support is not enabled"
 grep -Fq 'force-signature' <<< "$binary_strings" || fail "force-signature support is not enabled"
-grep -Fq '--force-checksum' <<< "$binary_strings" || fail "force-checksum support is not enabled"
+grep -Fq -- '--force-checksum' <<< "$binary_strings" || fail "force-checksum support is not enabled"
 grep -Fq 'find <regexp>' <<< "$binary_strings" || fail "find command is not enabled"
 grep -Fq -- '--size' <<< "$binary_strings" || fail "package size option is not enabled"
 
