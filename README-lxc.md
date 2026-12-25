@@ -90,10 +90,10 @@ lxcpath=/opt/upt/apps/lxc/var/lib/lxc
 tar.gz 顶层目录直接对应 `/opt/upt/apps/lxc`：
 
 ```text
-bin/               lxc-* 工具、multicall lxc、lxc-checkconfig、lxc-update-config
+bin/               lxc-* 工具、multicall lxc、lxc-checkconfig、lxc-update-config、lxc-usernsexec
 sbin/              init.lxc（以及构建成功时的 init.lxc.static）
 lib/               liblxc.so.1、liblxc.so.1.8.0（不包含 libcap/dbus/openssl/glibc）
-libexec/lxc/       lxc-monitord、lxc-user-nic（setuid 4755）、lxc-usernsexec、hooks
+libexec/lxc/       lxc-monitord、lxc-user-nic（setuid 4755）、hooks
 etc/lxc/           default.conf
 share/lxc/         公共配置、模板、hooks
 var/lib/lxc/       默认容器目录

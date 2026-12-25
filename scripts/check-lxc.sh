@@ -62,10 +62,10 @@ bin/lxc-unshare
 bin/lxc-checkpoint
 bin/lxc-checkconfig
 bin/lxc-update-config
+bin/lxc-usernsexec
 sbin/init.lxc
 libexec/lxc/lxc-monitord
 libexec/lxc/lxc-user-nic
-libexec/lxc/lxc-usernsexec
 libexec/lxc/hooks/unmount-namespace
 "
 while IFS= read -r path; do
@@ -117,7 +117,7 @@ if find "$pkg_root" -type f \( -name 'pam_cgfs.so' -o -name 'libseccomp.so*' \
     -o -name 'libdbus-1.so*' -o -name 'libexpat.so*' -o -name 'libcrypto.so*' \
     -o -name 'libssl.so*' -o -name 'libc.so*' -o -name 'libm.so*' \
     -o -name 'libpthread.so*' -o -name 'librt.so*' -o -name 'libdl.so*' \
-    -o -name 'libutil.so*' -o -name 'libresolv.so*' -o -name 'ld-linux*' ) -print -quit |
+    -o -name 'libutil.so*' -o -name 'libresolv.so*' -o -name 'ld-linux*' \) -print -quit |
     grep -q .; then
     fail "unexpected bundled library or disabled component found"
 fi
