@@ -175,6 +175,7 @@ echo "=== Building OpenSSL ${openssl_version} staging dependency ==="
 copy_src "$openssl_src" "$work/openssl"
 (
     cd "$work/openssl"
+    unset CROSS_COMPILE
     CC="${cross_compile}gcc" \
     AR="${cross_compile}ar" \
     RANLIB="${cross_compile}ranlib" \
