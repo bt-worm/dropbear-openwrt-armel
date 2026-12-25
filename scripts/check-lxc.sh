@@ -227,6 +227,12 @@ while IFS= read -r -d '' file; do
                 echo "check-lxc.sh: binary embeds build path '$path' in $file: $matches"
                 strings -t x "$file" | grep -F "$path" | head -3 || true
                 readelf -dW "$file" >&2 || true
+                "$readelf" -VW "$file" >&2 || true
+                for dep_lib in "$build_dir"/lxc-work/deps/usr/lib/*.so*; do
+                    [ -f "$dep_lib" ] || continue
+                    echo "--- $dep_lib" >&2
+                    "$readelf" -dW "$dep_lib" | grep -E 'SONAME' >&2 || true
+                done
                 readelf -SW "$file" | grep -E '\.(rodata|dynstr|strtab|comment|debug|data|text|note|interp|dynamic)' || true
             } >&2
             exit 1
