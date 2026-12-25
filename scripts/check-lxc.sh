@@ -169,6 +169,7 @@ while IFS= read -r -d '' file; do
     else
         case "$file" in
             "$pkg_root/sbin/init.lxc.static") ;;
+            "$pkg_root"/lib/*.so|"$pkg_root"/lib/*.so.*) ;;
             *) fail "dynamic executable/library has no program interpreter: $file" ;;
         esac
     fi
