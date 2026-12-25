@@ -228,6 +228,9 @@ while IFS= read -r -d '' file; do
                 strings -t x "$file" | grep -F "$path" | head -3 || true
                 readelf -dW "$file" >&2 || true
                 "$readelf" -VW "$file" >&2 || true
+                if command -v ninja >/dev/null 2>&1; then
+                    ninja -C "$build_dir/lxc-build" -t commands src/lxc/cmd/lxc-monitord 2>&1 | tail -5 >&2 || true
+                fi
                 for dep_lib in "$build_dir"/lxc-work/deps/usr/lib/*.so*; do
                     [ -f "$dep_lib" ] || continue
                     echo "--- $dep_lib" >&2
