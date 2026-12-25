@@ -1,0 +1,245 @@
+name: Build and release opkg
+
+on:
+  push:
+    tags:
+      - "opkg-v*"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  OPKG_VERSION: "0.1.8"
+  OPKG_COMMIT: "9c97d5ecd795709c8584e972bfdf3aee3a5b846d"
+  PKG_RELEASE: "1"
+  PACKAGE_ARCH: "armel"
+  OPKG_TARBALL_URL: "https://github.com/openwrt/opkg-lede/archive/9c97d5ecd795709c8584e972bfdf3aee3a5b846d.tar.gz"
+  OPKG_TARBALL_SHA256: "99a9535a2f408e320c80c4208b9d98383769317d0d01efba175b9b5c61b9d510"
+  BUILDROOT_COMMIT: "1a6bd98fa87996f50f42a27857a9e9f029cc83e0"
+  BUILDROOT_TOOLCHAIN_REV: "2"
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 120
+    steps:
+      - name: Checkout package repository
+        uses: actions/checkout@v4
+
+      - name: Validate release tag
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          set -euo pipefail
+          expected="opkg-v${OPKG_VERSION}-${PKG_RELEASE}"
+          if [ "${GITHUB_REF_NAME}" != "$expected" ]; then
+            echo "::error::Tag must be ${expected}, got ${GITHUB_REF_NAME}"
+            exit 1
+          fi
+
+      - name: Set SOURCE_DATE_EPOCH
+        run: |
+          epoch="$(git log -1 --format=%ct)"
+          echo "SOURCE_DATE_EPOCH=${epoch}" >> "$GITHUB_ENV"
+
+      - name: Restore Buildroot toolchain cache
+        id: buildroot_cache
+        uses: actions/cache@v4
+        with:
+          path: buildroot-output/host
+          key: buildroot-${{ env.BUILDROOT_COMMIT }}-${{ env.BUILDROOT_TOOLCHAIN_REV }}-${{ hashFiles('ci/buildroot-armel.config') }}
+
+      - name: Checkout Buildroot source
+        if: steps.buildroot_cache.outputs.cache-hit != 'true'
+        uses: actions/checkout@v4
+        with:
+          repository: buildroot/buildroot
+          ref: ${{ env.BUILDROOT_COMMIT }}
+          path: src/buildroot
+          fetch-depth: 1
+
+      - name: Build Buildroot ARMv7-A soft-float toolchain
+        if: steps.buildroot_cache.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          command -v docker >/dev/null 2>&1 || {
+            echo "docker is required for the Buildroot toolchain" >&2
+            exit 1
+          }
+          # Buildroot 2020.02 host tools (notably host-m4 1.4.18) do not
+          # compile against glibc 2.34+ on the runner. Build inside Debian
+          # bullseye (glibc 2.31), mounting the workspace at the identical
+          # absolute path so the generated toolchain remains relocatable.
+          docker run --rm \
+            -v "$PWD:$PWD" \
+            -w "$PWD" \
+            -e HOST_UID="$(id -u)" \
+            -e HOST_GID="$(id -g)" \
+            debian:bullseye \
+            bash -euo pipefail -c '
+              export DEBIAN_FRONTEND=noninteractive
+              find /etc/apt -type f \( -name "*.list" -o -name "*.sources" \) \
+                -exec sed -i \
+                  -e "s|https\?://deb\.debian\.org/|http://archive.debian.org/|g" {} +
+              export FORCE_UNSAFE_CONFIGURE=1
+              apt-get -o Acquire::Check-Valid-Until=false update
+              apt-get install -y --no-install-recommends \
+                build-essential bison flex gawk gettext texinfo patch perl python3 \
+                libncurses-dev libssl-dev libgmp-dev libmpfr-dev libmpc-dev \
+                unzip rsync bc cpio file wget curl ca-certificates bzip2 \
+                xz-utils gzip
+              make -C src/buildroot \
+                O="$PWD/buildroot-output" \
+                BR2_DEFCONFIG="$PWD/ci/buildroot-armel.config" \
+                defconfig
+              make -C src/buildroot \
+                O="$PWD/buildroot-output" \
+                -j"$(nproc)" \
+                toolchain
+              chown -R "${HOST_UID}:${HOST_GID}" buildroot-output
+            '
+
+      - name: Verify and select Buildroot ARMv7-A soft-float toolchain
+        run: |
+          set -euo pipefail
+          gcc_bin="$(find -L "$PWD/buildroot-output/host/bin" -maxdepth 1 -type f \
+            -name '*-gcc' -perm -u+x -print -quit)"
+          if [ -z "$gcc_bin" ]; then
+            echo "Buildroot toolchain has no cross gcc" >&2
+            exit 1
+          fi
+          cross="${gcc_bin%gcc}"
+
+          sysroot="$("${cross}gcc" -print-sysroot || true)"
+          if [ -z "$sysroot" ] || [ ! -d "$sysroot" ]; then
+            sysroot="$(find -L "$PWD/buildroot-output/host" -type d -name sysroot -print -quit)"
+          fi
+          if [ -z "$sysroot" ] || [ ! -d "$sysroot" ]; then
+            echo "Buildroot toolchain has no sysroot" >&2
+            exit 1
+          fi
+
+          "$GITHUB_WORKSPACE/scripts/verify-toolchain.sh" "$cross" "$sysroot"
+          host="$("${cross}gcc" -dumpmachine)"
+          {
+            echo "CROSS_COMPILE=${cross}"
+            echo "CROSS_HOST=${host}"
+            echo "SYSROOT=${sysroot}"
+          } >> "$GITHUB_ENV"
+          echo "Using verified Buildroot ARMv7-A soft-float toolchain: ${cross} (${host})"
+
+      - name: Install autotools
+        run: |
+          set -euo pipefail
+          if ! command -v autoreconf >/dev/null 2>&1 || \
+             ! command -v automake >/dev/null 2>&1 || \
+             ! command -v libtoolize >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends \
+              autoconf automake libtool pkg-config
+          fi
+
+      - name: Download opkg source
+        run: |
+          set -euo pipefail
+          dest="${RUNNER_TEMP}/opkg-source"
+          rm -rf "$dest"
+          mkdir -p "$dest" "src/opkg-${OPKG_VERSION}"
+          archive="$dest/opkg.tar.gz"
+          curl -fsSL --retry 3 --retry-delay 5 -o "$archive" "$OPKG_TARBALL_URL"
+          printf '%s  %s\n' "$OPKG_TARBALL_SHA256" "$archive" | sha256sum -c -
+          tar -xzf "$archive" -C "src/opkg-${OPKG_VERSION}" --strip-components=1
+          if [ ! -f "src/opkg-${OPKG_VERSION}/configure.ac" ]; then
+            echo "opkg source tarball has no expected configure.ac" >&2
+            exit 1
+          fi
+
+      - name: Build opkg and stage files
+        env:
+          BUILD_DIR: ${{ github.workspace }}/build
+          PKG_ROOT: ${{ github.workspace }}/build/opkg-rootfs
+          OPKG_SRC: ${{ github.workspace }}/src/opkg-${{ env.OPKG_VERSION }}
+          OPKG_VERSION: ${{ env.OPKG_VERSION }}
+        run: scripts/build-opkg.sh
+
+      - name: Check binary and staged files
+        env:
+          BUILD_DIR: ${{ github.workspace }}/build
+          PKG_ROOT: ${{ github.workspace }}/build/opkg-rootfs
+          OPKG_VERSION: ${{ env.OPKG_VERSION }}
+        run: scripts/check-opkg.sh
+
+      - name: Create ipk and package index
+        env:
+          PKG_ROOT: ${{ github.workspace }}/build/opkg-rootfs
+          DIST_DIR: ${{ github.workspace }}/dist
+          OPKG_VERSION: ${{ env.OPKG_VERSION }}
+          MAINTAINER: ${{ github.repository_owner }}
+        run: scripts/make-ipk-opkg.sh
+
+      - name: Upload package artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: opkg-ipk
+          path: dist/
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/opkg-v')
+    needs: build
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    steps:
+      - name: Download package artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: opkg-ipk
+          path: dist
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          tag="${GITHUB_REF_NAME}"
+          expected="opkg-v${OPKG_VERSION}-${PKG_RELEASE}"
+          if [ "$tag" != "$expected" ]; then
+            echo "::error::Tag must be ${expected}, got ${tag}"
+            exit 1
+          fi
+
+          ipk="opkg_${OPKG_VERSION}-${PKG_RELEASE}_${PACKAGE_ARCH}.ipk"
+          cat > release-notes.md <<EOF
+          opkg ${OPKG_VERSION}-${PKG_RELEASE} for ARMv7-A EABI5 soft-float.
+
+          - OpenWrt-patched opkg 0.1.8 (commit 9c97d5e)
+          - Dynamic glibc 2.30 runtime libraries; no bundled runtime libraries
+          - usign signature support, sha256, find, --size, --force-checksum, --force-signature, and lists-dir support
+          - External wget for downloads and /usr/sbin/opkg-key + usign for signature verification
+          - Includes /etc/opkg.conf, customfeeds.conf, distfeeds.conf, /etc/opkg/keys, uci-defaults, and keep.d
+          - OpenWrt ipk architecture: \`${PACKAGE_ARCH}\`
+
+          Install the downloaded package in the target container:
+
+          \`\`\`sh
+          grep ' ${ipk}$' SHA256SUMS | sha256sum -c -
+          opkg install ./${ipk}
+          \`\`\`
+
+          This package replaces \`/bin/opkg\` and \`/usr/sbin/opkg-key\` and installs
+          the OpenWrt opkg configuration files. It does not start any service.
+          EOF
+
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" dist/* --clobber
+            gh release edit "$tag" \
+              --title "opkg ${OPKG_VERSION}-${PKG_RELEASE}" \
+              --notes-file release-notes.md
+          else
+            gh release create "$tag" dist/* \
+              --verify-tag \
+              --title "opkg ${OPKG_VERSION}-${PKG_RELEASE}" \
+              --notes-file release-notes.md
+          fi

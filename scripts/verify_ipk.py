@@ -250,6 +250,61 @@ def verify_busybox(control, fields, data):
             fail(f"wrong applet symlink target for {name}")
 
 
+def verify_opkg(control, fields, data):
+    if fields.get("Package") != "opkg":
+        fail("control Package is not opkg")
+    if fields.get("Depends"):
+        fail("control Depends must be empty")
+    if fields.get("Essential") != "yes":
+        fail("control Essential is not yes")
+    if fields.get("License") != "GPL-2.0":
+        fail("control License is not GPL-2.0")
+    for script in ("preinst", "postinst", "prerm", "postrm"):
+        if script in control:
+            fail(f"opkg must not contain {script}")
+
+    conffiles = read_text(control, "conffiles", "control")
+    if conffiles.splitlines() != ["/etc/opkg.conf", "/etc/opkg/customfeeds.conf"]:
+        fail("unexpected conffiles content")
+
+    check_required_data(
+        data,
+        ["bin/opkg", "usr/sbin/opkg-key", "etc/uci-defaults/20_migrate-feeds"],
+        [
+            "etc/opkg.conf",
+            "etc/opkg/customfeeds.conf",
+            "etc/opkg/distfeeds.conf",
+            "lib/upgrade/keep.d/opkg",
+        ],
+    )
+
+    keys_dir = "etc/opkg/keys"
+    if keys_dir not in data or not data[keys_dir][0].isdir():
+        fail("missing etc/opkg/keys directory")
+
+    config = read_text(data, "etc/opkg.conf", "data").splitlines()
+    if "option check_signature 1" not in config:
+        fail("opkg.conf does not enable signature checking")
+    if "arch armel 100" not in config:
+        fail("opkg.conf does not declare arch armel")
+
+    distfeeds = read_text(data, "etc/opkg/distfeeds.conf", "data")
+    if not any(line.startswith("src/gz ") for line in distfeeds.splitlines()):
+        fail("distfeeds.conf has no feeds")
+
+    keep = read_text(data, "lib/upgrade/keep.d/opkg", "data")
+    if keep.splitlines() != ["/etc/opkg/keys/"]:
+        fail("unexpected keep.d content")
+
+    key_helper = read_text(data, "usr/sbin/opkg-key", "data")
+    if "/etc/opkg/keys" not in key_helper or "usign -V" not in key_helper:
+        fail("opkg-key does not implement usign verification")
+
+    migrate = read_text(data, "etc/uci-defaults/20_migrate-feeds", "data")
+    if "customfeeds.conf" not in migrate:
+        fail("20_migrate-feeds does not migrate feeds")
+
+
 def main():
     if len(sys.argv) not in (4, 5):
         fail("usage: verify_ipk.py <ipk> <expected-arch> <expected-version> [profile]")
@@ -277,7 +332,7 @@ def main():
         key, value = line.split(":", 1)
         fields[key] = value.strip()
 
-    section = "base" if profile == "busybox" else "net"
+    section = "base" if profile in ("busybox", "opkg") else "net"
     check_common_fields(fields, expected_arch, expected_version, section)
     data = read_tar_gz(member_map["data.tar.gz"], "data.tar.gz")
 
@@ -289,6 +344,8 @@ def main():
         verify_openssh_sftp_server(control, fields, data)
     elif profile == "busybox":
         verify_busybox(control, fields, data)
+    elif profile == "opkg":
+        verify_opkg(control, fields, data)
     else:
         fail(f"unknown package profile: {profile}")
 
