@@ -5,6 +5,7 @@ repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 build_dir="${BUILD_DIR:-$repo_root/build}"
 pkg_root="${PKG_ROOT:-$build_dir/dbus-helper-rootfs}"
 binary="$pkg_root/dbus-daemon-launch-helper"
+link_mode="${DBUS_HELPER_LINK_MODE:-static}"
 
 fail() {
     echo "check-dbus-helper.sh: $*" >&2
@@ -12,6 +13,10 @@ fail() {
 }
 
 [ -f "$binary" ] && [ -x "$binary" ] || fail "missing executable: $binary"
+case "$link_mode" in
+    static|dynamic) ;;
+    *) fail "unsupported DBUS_HELPER_LINK_MODE: $link_mode" ;;
+esac
 
 if [ -x "${CROSS_COMPILE:-}readelf" ]; then
     readelf="${CROSS_COMPILE}readelf"
@@ -57,11 +62,20 @@ while IFS= read -r lib; do
     case "$lib" in
         libc.so.6|libpthread.so.0|libdl.so.2|librt.so.1|libgcc_s.so.1)
             ;;
+        libdbus-1.so.3|libexpat.so.1)
+            if [ "$link_mode" != dynamic ]; then
+                fail "static helper unexpectedly depends on: $lib"
+            fi
+            ;;
         *)
             fail "unexpected shared library dependency: $lib"
             ;;
     esac
 done <<< "$needed"
+if [ "$link_mode" = dynamic ]; then
+    grep -qx 'libdbus-1.so.3' <<< "$needed" ||
+        fail "dynamic helper does not depend on libdbus-1.so.3"
+fi
 
 version_info="$("$readelf" --version-info "$binary")"
 if grep -q 'GLIBC_PRIVATE' <<< "$version_info"; then
@@ -100,4 +114,4 @@ mode="$(stat -c '%a' "$binary" 2>/dev/null ||
     stat -f '%Lp' "$binary" 2>/dev/null || true)"
 [ "$mode" = "4755" ] || fail "helper must have mode 4755, got '${mode:-unknown}'"
 
-echo "D-Bus helper checks passed: ARMv7-A EABI5 soft-float, glibc <= 2.30, system config /etc/dbus-1/system.conf, mode 4755"
+echo "D-Bus helper checks passed (${link_mode}): ARMv7-A EABI5 soft-float, glibc <= 2.30, system config /etc/dbus-1/system.conf, mode 4755"

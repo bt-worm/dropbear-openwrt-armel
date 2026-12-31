@@ -5,6 +5,15 @@ on:
     tags:
       - "dbus-helper-v*"
   workflow_dispatch:
+    inputs:
+      link_mode:
+        description: "Helper link mode"
+        required: false
+        default: static
+        type: choice
+        options:
+          - static
+          - dynamic
 
 permissions:
   contents: read
@@ -19,6 +28,7 @@ env:
   EXPAT_TARBALL_SHA256: "b2c160f1b60e92da69de8e12333096aeb0c3bf692d41c60794de278af72135a5"
   BUILDROOT_COMMIT: "1a6bd98fa87996f50f42a27857a9e9f029cc83e0"
   BUILDROOT_TOOLCHAIN_REV: "2"
+  DBUS_HELPER_LINK_MODE: ${{ github.event.inputs.link_mode || 'static' }}
 
 jobs:
   build:
@@ -130,7 +140,7 @@ jobs:
           set -euo pipefail
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            build-essential binutils pkg-config gperf \
+            build-essential binutils pkg-config gperf patchelf \
             autoconf automake libtool bison flex perl python3 \
             ca-certificates curl wget file xz-utils bzip2 gzip tar
 
@@ -169,12 +179,14 @@ jobs:
           EXPAT_SRC: ${{ github.workspace }}/src/expat-${{ env.EXPAT_VERSION }}
           DBUS_VERSION: ${{ env.DBUS_VERSION }}
           EXPAT_VERSION: ${{ env.EXPAT_VERSION }}
+          DBUS_HELPER_LINK_MODE: ${{ env.DBUS_HELPER_LINK_MODE }}
         run: scripts/build-dbus-helper.sh
 
       - name: Check helper binary
         env:
           BUILD_DIR: ${{ github.workspace }}/build
           PKG_ROOT: ${{ github.workspace }}/build/dbus-helper-rootfs
+          DBUS_HELPER_LINK_MODE: ${{ env.DBUS_HELPER_LINK_MODE }}
         run: scripts/check-dbus-helper.sh
 
       - name: Create distribution files and checksum
@@ -188,7 +200,7 @@ jobs:
       - name: Upload helper artifact
         uses: actions/upload-artifact@v4
         with:
-          name: dbus-helper
+          name: dbus-helper-${{ env.DBUS_HELPER_LINK_MODE }}
           path: dist/
           if-no-files-found: error
 
@@ -202,7 +214,7 @@ jobs:
       - name: Download helper artifact
         uses: actions/download-artifact@v4
         with:
-          name: dbus-helper
+          name: dbus-helper-static
           path: dist
 
       - name: Publish GitHub Release

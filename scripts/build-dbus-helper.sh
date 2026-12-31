@@ -11,6 +11,7 @@ expat_src="${EXPAT_SRC:-$repo_root/src/expat-${expat_version}}"
 cross_compile="${CROSS_COMPILE:?CROSS_COMPILE must point to the cross-toolchain prefix}"
 sysroot="${SYSROOT:?SYSROOT must point to the target sysroot}"
 jobs="${JOBS:-$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 2)}"
+link_mode="${DBUS_HELPER_LINK_MODE:-static}"
 
 die() {
     echo "build-dbus-helper.sh: $*" >&2
@@ -23,6 +24,20 @@ done
 for tool in make perl tar gzip bzip2 xz; do
     command -v "$tool" >/dev/null 2>&1 || die "missing host tool: $tool"
 done
+case "$link_mode" in
+    static)
+        expat_link_opts=(--disable-shared --enable-static)
+        dbus_link_opts=(--disable-shared --enable-static)
+        ;;
+    dynamic)
+        expat_link_opts=(--enable-shared --disable-static)
+        dbus_link_opts=(--enable-shared --disable-static)
+        command -v patchelf >/dev/null 2>&1 || die "patchelf is required for dynamic builds"
+        ;;
+    *)
+        die "unsupported DBUS_HELPER_LINK_MODE: $link_mode"
+        ;;
+esac
 [ -f "${sysroot}/usr/include/stdio.h" ] || die "invalid sysroot: ${sysroot}"
 [ -f "${dbus_src}/configure" ] || die "dbus source not found: ${dbus_src}"
 [ -f "${expat_src}/configure" ] || die "expat source not found: ${expat_src}"
@@ -44,9 +59,10 @@ copy_src() {
     rm -rf "$dst/.git"
 }
 
-# Build-time only: expat is required by dbus configure/link. Link it
-# statically into the helper so the target needs no libexpat dependency.
-echo "=== Building expat ${expat_version} staging dependency ==="
+# expat is required by dbus configure/link. In static mode it is linked
+# into the helper; in dynamic mode it is a shared dependency resolved from
+# the target's /lib/libexpat.so.1 at runtime.
+echo "=== Building expat ${expat_version} staging dependency (${link_mode}) ==="
 copy_src "$expat_src" "$work/expat"
 (
     cd "$work/expat"
@@ -62,8 +78,7 @@ copy_src "$expat_src" "$work/expat"
         --prefix=/usr \
         --libdir=/usr/lib \
         --includedir=/usr/include \
-        --disable-shared \
-        --enable-static \
+        "${expat_link_opts[@]}" \
         --without-docbook \
         --without-xmlwf \
         --without-examples \
@@ -72,14 +87,19 @@ copy_src "$expat_src" "$work/expat"
     make install DESTDIR="$deps_stage"
 )
 [ -f "$deps_stage/usr/include/expat.h" ] || die "expat headers were not staged"
-[ -f "$deps_stage/usr/lib/libexpat.a" ] || die "static libexpat was not staged"
 [ -f "$deps_stage/usr/lib/pkgconfig/expat.pc" ] || die "expat.pc was not staged"
+if [ "$link_mode" = static ]; then
+    [ -f "$deps_stage/usr/lib/libexpat.a" ] || die "static libexpat was not staged"
+else
+    find "$deps_stage/usr/lib" -maxdepth 1 -name 'libexpat.so*' -print -quit |
+        grep -q . || die "shared libexpat was not staged"
+fi
 
 # Official dbus-daemon-launch-helper from D-Bus 1.12.26. The helper
 # compiles in the same system config path as the TY4 dbus-daemon:
-# /etc/dbus-1/system.conf. libdbus and expat are linked statically so
-# the helper only depends on the target glibc runtime.
-echo "=== Building dbus-daemon-launch-helper ${dbus_version} ==="
+# /etc/dbus-1/system.conf. Static mode links libdbus/expat in; dynamic
+# mode leaves libdbus-1.so.3 and libexpat.so.1 as runtime dependencies.
+echo "=== Building dbus-daemon-launch-helper ${dbus_version} (${link_mode}) ==="
 copy_src "$dbus_src" "$work/dbus"
 (
     cd "$dbus_build"
@@ -105,8 +125,7 @@ copy_src "$dbus_src" "$work/dbus"
         --localstatedir=/var \
         --datadir=/etc \
         --libexecdir=/opt/upt/apps/bin \
-        --disable-shared \
-        --enable-static \
+        "${dbus_link_opts[@]}" \
         --disable-selinux \
         --disable-apparmor \
         --disable-libaudit \
@@ -127,10 +146,17 @@ copy_src "$dbus_src" "$work/dbus"
     make -C dbus -j"$jobs"
     make -C bus -j"$jobs" dbus-daemon-launch-helper
 )
-[ -f "$dbus_build/bus/dbus-daemon-launch-helper" ] ||
+built_helper="$dbus_build/bus/dbus-daemon-launch-helper"
+if [ -f "$dbus_build/bus/.libs/dbus-daemon-launch-helper" ]; then
+    built_helper="$dbus_build/bus/.libs/dbus-daemon-launch-helper"
+fi
+[ -f "$built_helper" ] ||
     die "dbus-daemon-launch-helper was not built"
-install -m 4755 "$dbus_build/bus/dbus-daemon-launch-helper" \
+install -m 4755 "$built_helper" \
     "$pkg_root/dbus-daemon-launch-helper"
+if [ "$link_mode" = dynamic ]; then
+    patchelf --remove-rpath "$pkg_root/dbus-daemon-launch-helper"
+fi
 "${cross_compile}strip" --strip-unneeded "$pkg_root/dbus-daemon-launch-helper"
 chmod 4755 "$pkg_root/dbus-daemon-launch-helper"
 echo "Staged $pkg_root/dbus-daemon-launch-helper"
