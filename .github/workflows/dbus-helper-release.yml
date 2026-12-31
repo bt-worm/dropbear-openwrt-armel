@@ -1,0 +1,244 @@
+name: Build and release D-Bus launch helper
+
+on:
+  push:
+    tags:
+      - "dbus-helper-v*"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  DBUS_VERSION: "1.12.26"
+  PKG_RELEASE: "1"
+  DBUS_TARBALL_URL: "https://dbus.freedesktop.org/releases/dbus/dbus-1.12.26.tar.gz"
+  DBUS_TARBALL_SHA256: "8fb4917f5a253d7f9dd928419f5d85726616f92327c6ccc78ec07fb8a0a39f44"
+  EXPAT_VERSION: "2.2.10"
+  EXPAT_TARBALL_URL: "https://github.com/libexpat/libexpat/releases/download/R_2_2_10/expat-2.2.10.tar.bz2"
+  EXPAT_TARBALL_SHA256: "b2c160f1b60e92da69de8e12333096aeb0c3bf692d41c60794de278af72135a5"
+  BUILDROOT_COMMIT: "1a6bd98fa87996f50f42a27857a9e9f029cc83e0"
+  BUILDROOT_TOOLCHAIN_REV: "2"
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 120
+    steps:
+      - name: Checkout package repository
+        uses: actions/checkout@v4
+
+      - name: Validate release tag
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          set -euo pipefail
+          expected="dbus-helper-v${DBUS_VERSION}-${PKG_RELEASE}"
+          if [ "${GITHUB_REF_NAME}" != "$expected" ]; then
+            echo "::error::Tag must be ${expected}, got ${GITHUB_REF_NAME}"
+            exit 1
+          fi
+
+      - name: Set SOURCE_DATE_EPOCH
+        run: |
+          epoch="$(git log -1 --format=%ct)"
+          echo "SOURCE_DATE_EPOCH=${epoch}" >> "$GITHUB_ENV"
+
+      - name: Restore Buildroot toolchain cache
+        id: buildroot_cache
+        uses: actions/cache@v4
+        with:
+          path: buildroot-output/host
+          key: buildroot-${{ env.BUILDROOT_COMMIT }}-${{ env.BUILDROOT_TOOLCHAIN_REV }}-${{ hashFiles('ci/buildroot-armel.config') }}
+
+      - name: Checkout Buildroot source
+        if: steps.buildroot_cache.outputs.cache-hit != 'true'
+        uses: actions/checkout@v4
+        with:
+          repository: buildroot/buildroot
+          ref: ${{ env.BUILDROOT_COMMIT }}
+          path: src/buildroot
+          fetch-depth: 1
+
+      - name: Build Buildroot ARMv7-A soft-float toolchain
+        if: steps.buildroot_cache.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          command -v docker >/dev/null 2>&1 || {
+            echo "docker is required for the Buildroot toolchain" >&2
+            exit 1
+          }
+          docker run --rm \
+            -v "$PWD:$PWD" \
+            -w "$PWD" \
+            -e HOST_UID="$(id -u)" \
+            -e HOST_GID="$(id -g)" \
+            debian:bullseye \
+            bash -euo pipefail -c '
+              export DEBIAN_FRONTEND=noninteractive
+              find /etc/apt -type f \( -name "*.list" -o -name "*.sources" \) \
+                -exec sed -i \
+                  -e "s|https\?://deb\.debian\.org/|http://archive.debian.org/|g" {} +
+              export FORCE_UNSAFE_CONFIGURE=1
+              apt-get -o Acquire::Check-Valid-Until=false update
+              apt-get install -y --no-install-recommends \
+                build-essential bison flex gawk gettext texinfo patch perl python3 \
+                libncurses-dev libssl-dev libgmp-dev libmpfr-dev libmpc-dev \
+                unzip rsync bc cpio file wget curl ca-certificates bzip2 \
+                xz-utils gzip
+              make -C src/buildroot \
+                O="$PWD/buildroot-output" \
+                BR2_DEFCONFIG="$PWD/ci/buildroot-armel.config" \
+                defconfig
+              make -C src/buildroot \
+                O="$PWD/buildroot-output" \
+                -j"$(nproc)" \
+                toolchain
+              chown -R "${HOST_UID}:${HOST_GID}" buildroot-output
+            '
+
+      - name: Verify and select Buildroot ARMv7-A soft-float toolchain
+        run: |
+          set -euo pipefail
+          gcc_bin="$(find -L "$PWD/buildroot-output/host/bin" -maxdepth 1 -type f \
+            -name '*-gcc' -perm -u+x -print -quit)"
+          if [ -z "$gcc_bin" ]; then
+            echo "Buildroot toolchain has no cross gcc" >&2
+            exit 1
+          fi
+          cross="${gcc_bin%gcc}"
+
+          sysroot="$("${cross}gcc" -print-sysroot || true)"
+          if [ -z "$sysroot" ] || [ ! -d "$sysroot" ]; then
+            sysroot="$(find -L "$PWD/buildroot-output/host" -type d -name sysroot -print -quit)"
+          fi
+          if [ -z "$sysroot" ] || [ ! -d "$sysroot" ]; then
+            echo "Buildroot toolchain has no sysroot" >&2
+            exit 1
+          fi
+
+          "$GITHUB_WORKSPACE/scripts/verify-toolchain.sh" "$cross" "$sysroot"
+          host="$("${cross}gcc" -dumpmachine)"
+          {
+            echo "CROSS_COMPILE=${cross}"
+            echo "CROSS_HOST=${host}"
+            echo "SYSROOT=${sysroot}"
+          } >> "$GITHUB_ENV"
+          echo "Using verified Buildroot ARMv7-A soft-float toolchain: ${cross} (${host})"
+
+      - name: Install host build tools
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential binutils pkg-config gperf \
+            autoconf automake libtool bison flex perl python3 \
+            ca-certificates curl wget file xz-utils bzip2 gzip tar
+
+      - name: Download D-Bus and expat sources
+        run: |
+          set -euo pipefail
+          dest="${RUNNER_TEMP}/dbus-helper-source"
+          rm -rf "$dest"
+          mkdir -p "$dest" src
+
+          fetch() {
+            local url="$1" sha="$2" file="$3"
+            curl -fsSL --retry 3 --retry-delay 5 -o "$dest/$file" "$url"
+            printf '%s  %s\n' "$sha" "$dest/$file" | sha256sum -c -
+          }
+
+          fetch "$DBUS_TARBALL_URL" "$DBUS_TARBALL_SHA256" dbus.tar.gz
+          tar -xzf "$dest/dbus.tar.gz" -C src
+          [ -f "src/dbus-${DBUS_VERSION}/configure" ] || {
+            echo "D-Bus source tarball has no expected configure" >&2
+            exit 1
+          }
+
+          fetch "$EXPAT_TARBALL_URL" "$EXPAT_TARBALL_SHA256" expat.tar.bz2
+          tar -xjf "$dest/expat.tar.bz2" -C src
+          [ -f "src/expat-${EXPAT_VERSION}/configure" ] || {
+            echo "expat source tarball has no expected configure" >&2
+            exit 1
+          }
+
+      - name: Build D-Bus launch helper
+        env:
+          BUILD_DIR: ${{ github.workspace }}/build
+          PKG_ROOT: ${{ github.workspace }}/build/dbus-helper-rootfs
+          DBUS_SRC: ${{ github.workspace }}/src/dbus-${{ env.DBUS_VERSION }}
+          EXPAT_SRC: ${{ github.workspace }}/src/expat-${{ env.EXPAT_VERSION }}
+          DBUS_VERSION: ${{ env.DBUS_VERSION }}
+          EXPAT_VERSION: ${{ env.EXPAT_VERSION }}
+        run: scripts/build-dbus-helper.sh
+
+      - name: Check helper binary
+        env:
+          BUILD_DIR: ${{ github.workspace }}/build
+          PKG_ROOT: ${{ github.workspace }}/build/dbus-helper-rootfs
+        run: scripts/check-dbus-helper.sh
+
+      - name: Create distribution files and checksum
+        env:
+          PKG_ROOT: ${{ github.workspace }}/build/dbus-helper-rootfs
+          DIST_DIR: ${{ github.workspace }}/dist
+          DBUS_VERSION: ${{ env.DBUS_VERSION }}
+          PKG_RELEASE: ${{ env.PKG_RELEASE }}
+        run: scripts/make-dbus-helper-dist.sh
+
+      - name: Upload helper artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: dbus-helper
+          path: dist/
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/dbus-helper-v')
+    needs: build
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    steps:
+      - name: Download helper artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: dbus-helper
+          path: dist
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          tag="${GITHUB_REF_NAME}"
+          expected="dbus-helper-v${DBUS_VERSION}-${PKG_RELEASE}"
+          if [ "$tag" != "$expected" ]; then
+            echo "::error::Tag must be ${expected}, got ${tag}"
+            exit 1
+          fi
+
+          cat > release-notes.md <<EOF
+          Official D-Bus ${DBUS_VERSION} \`dbus-daemon-launch-helper\` for TY4.
+
+          - ARMv7-A EABI5 soft-float, glibc 2.30
+          - Compiled with \`DBUS_SYSTEM_CONFIG_FILE=/etc/dbus-1/system.conf\`
+          - Static libdbus/expat, dynamic glibc only
+          - Installed mode should be \`4755\` (root:root)
+
+          Install to \`/opt/upt/apps/bin/dbus-daemon-launch-helper\`, verify against
+          \`SHA256SUMS\`, then point \`<servicehelper>\` in
+          \`/opt/upt/apps/etc/dbus-1/system.conf\` to that path.
+          EOF
+
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" dist/* --clobber
+            gh release edit "$tag" \
+              --title "D-Bus launch helper ${DBUS_VERSION}-${PKG_RELEASE}" \
+              --notes-file release-notes.md
+          else
+            gh release create "$tag" dist/* \
+              --verify-tag \
+              --title "D-Bus launch helper ${DBUS_VERSION}-${PKG_RELEASE}" \
+              --notes-file release-notes.md
+          fi
