@@ -5,15 +5,6 @@ on:
     tags:
       - "dbus-helper-v*"
   workflow_dispatch:
-    inputs:
-      link_mode:
-        description: "Helper link mode"
-        required: false
-        default: static
-        type: choice
-        options:
-          - static
-          - dynamic
 
 permissions:
   contents: read
@@ -28,12 +19,17 @@ env:
   EXPAT_TARBALL_SHA256: "b2c160f1b60e92da69de8e12333096aeb0c3bf692d41c60794de278af72135a5"
   BUILDROOT_COMMIT: "1a6bd98fa87996f50f42a27857a9e9f029cc83e0"
   BUILDROOT_TOOLCHAIN_REV: "2"
-  DBUS_HELPER_LINK_MODE: ${{ github.event.inputs.link_mode || 'static' }}
 
 jobs:
   build:
     runs-on: ubuntu-22.04
     timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        link_mode:
+          - static
+          - dynamic
     steps:
       - name: Checkout package repository
         uses: actions/checkout@v4
@@ -179,29 +175,30 @@ jobs:
           EXPAT_SRC: ${{ github.workspace }}/src/expat-${{ env.EXPAT_VERSION }}
           DBUS_VERSION: ${{ env.DBUS_VERSION }}
           EXPAT_VERSION: ${{ env.EXPAT_VERSION }}
-          DBUS_HELPER_LINK_MODE: ${{ env.DBUS_HELPER_LINK_MODE }}
+          DBUS_HELPER_LINK_MODE: ${{ matrix.link_mode }}
         run: scripts/build-dbus-helper.sh
 
       - name: Check helper binary
         env:
           BUILD_DIR: ${{ github.workspace }}/build
           PKG_ROOT: ${{ github.workspace }}/build/dbus-helper-rootfs
-          DBUS_HELPER_LINK_MODE: ${{ env.DBUS_HELPER_LINK_MODE }}
+          DBUS_HELPER_LINK_MODE: ${{ matrix.link_mode }}
         run: scripts/check-dbus-helper.sh
 
       - name: Create distribution files and checksum
         env:
           PKG_ROOT: ${{ github.workspace }}/build/dbus-helper-rootfs
-          DIST_DIR: ${{ github.workspace }}/dist
+          DIST_DIR: ${{ github.workspace }}/dist/${{ matrix.link_mode }}
           DBUS_VERSION: ${{ env.DBUS_VERSION }}
           PKG_RELEASE: ${{ env.PKG_RELEASE }}
+          DBUS_HELPER_LINK_MODE: ${{ matrix.link_mode }}
         run: scripts/make-dbus-helper-dist.sh
 
       - name: Upload helper artifact
         uses: actions/upload-artifact@v4
         with:
-          name: dbus-helper-${{ env.DBUS_HELPER_LINK_MODE }}
-          path: dist/
+          name: dbus-helper-${{ matrix.link_mode }}
+          path: dist/${{ matrix.link_mode }}/
           if-no-files-found: error
 
   release:
@@ -211,11 +208,17 @@ jobs:
     permissions:
       contents: write
     steps:
-      - name: Download helper artifact
+      - name: Download static helper artifact
         uses: actions/download-artifact@v4
         with:
           name: dbus-helper-static
-          path: dist
+          path: dist/static
+
+      - name: Download dynamic helper artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: dbus-helper-dynamic
+          path: dist/dynamic
 
       - name: Publish GitHub Release
         env:
@@ -235,21 +238,23 @@ jobs:
 
           - ARMv7-A EABI5 soft-float, glibc 2.30
           - Compiled with \`DBUS_SYSTEM_CONFIG_FILE=/etc/dbus-1/system.conf\`
-          - Static libdbus/expat, dynamic glibc only
+          - \`dbus-daemon-launch-helper-static\`: static libdbus/expat, dynamic glibc only
+          - \`dbus-daemon-launch-helper-dynamic\`: dynamic libdbus-1.so.3 and libexpat.so.1 from TY4 \`/lib\`
           - Installed mode should be \`4755\` (root:root)
 
-          Install to \`/opt/upt/apps/bin/dbus-daemon-launch-helper\`, verify against
-          \`SHA256SUMS\`, then point \`<servicehelper>\` in
-          \`/opt/upt/apps/etc/dbus-1/system.conf\` to that path.
+          Verify the desired binary against \`SHA256SUMS-static\` or \`SHA256SUMS-dynamic\`,
+          install it as \`/opt/upt/apps/bin/dbus-daemon-launch-helper\`, then point
+          \`<servicehelper>\` in \`/opt/upt/apps/etc/dbus-1/system.conf\` to that path.
           EOF
 
+          assets=(dist/static/* dist/dynamic/*)
           if gh release view "$tag" >/dev/null 2>&1; then
-            gh release upload "$tag" dist/* --clobber
+            gh release upload "$tag" "${assets[@]}" --clobber
             gh release edit "$tag" \
               --title "D-Bus launch helper ${DBUS_VERSION}-${PKG_RELEASE}" \
               --notes-file release-notes.md
           else
-            gh release create "$tag" dist/* \
+            gh release create "$tag" "${assets[@]}" \
               --verify-tag \
               --title "D-Bus launch helper ${DBUS_VERSION}-${PKG_RELEASE}" \
               --notes-file release-notes.md

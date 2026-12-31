@@ -1,6 +1,6 @@
 # OpenWrt ARMv7-A EABI5 soft-float packages
 
-本仓库包含五个独立构建并发布的 OpenWrt `armel` ipk 包，以及一个独立构建并发布的 LXC tar.gz：
+本仓库包含五个独立构建并发布的 OpenWrt `armel` ipk 包、一个 LXC tar.gz，以及 TY4 使用的 D-Bus launch helper：
 
 - **Dropbear**：见本文档，workflow 为 `.github/workflows/release.yml`，tag 示例 `v2026.95-2`
 - **rtp2httpd**：见 [README-rtp2httpd.md](README-rtp2httpd.md)，workflow 为 `.github/workflows/rtp2httpd-release.yml`，tag 使用 `rtp2httpd-v*`（例如 `rtp2httpd-v3.18.0-2`），避免与 Dropbear 的 `v*` tag 冲突
@@ -8,6 +8,7 @@
 - **BusyBox**：见 [README-busybox.md](README-busybox.md)，workflow 为 `.github/workflows/busybox-release.yml`，tag 使用 `busybox-v*`（例如 `busybox-v1.38.0-3`）
 - **opkg**：见 [README-opkg.md](README-opkg.md)，workflow 为 `.github/workflows/opkg-release.yml`，tag 使用 `opkg-v*`（例如 `opkg-v0.1.8-1`）
 - **LXC**：见 [README-lxc.md](README-lxc.md)，workflow 为 `.github/workflows/lxc-release.yml`，tag 使用 `lxc-v*`（例如 `lxc-v6.0.6-1`）；目标环境不是 OpenWrt，产物为部署到 `/opt/upt/apps/lxc` 的 tar.gz，不生成 ipk
+- **D-Bus launch helper**：见 [README-dbus-helper.md](README-dbus-helper.md)，workflow 为 `.github/workflows/dbus-helper-release.yml`，tag 使用 `dbus-helper-v*`（例如 `dbus-helper-v1.12.26-1`）；构建与 TY4 宿主匹配的 `dbus-daemon-launch-helper`，提供静态和动态链接两个版本
 
 # Dropbear for OpenWrt (ARMv7-A EABI5 soft-float, glibc 2.30)
 
