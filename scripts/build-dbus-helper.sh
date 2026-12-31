@@ -131,4 +131,6 @@ copy_src "$dbus_src" "$work/dbus"
     die "dbus-daemon-launch-helper was not built"
 install -m 4755 "$dbus_build/bus/dbus-daemon-launch-helper" \
     "$pkg_root/dbus-daemon-launch-helper"
+"${cross_compile}strip" --strip-unneeded "$pkg_root/dbus-daemon-launch-helper"
+chmod 4755 "$pkg_root/dbus-daemon-launch-helper"
 echo "Staged $pkg_root/dbus-daemon-launch-helper"

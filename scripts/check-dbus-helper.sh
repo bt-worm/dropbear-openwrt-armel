@@ -91,7 +91,8 @@ fi
 for path in "$build_dir" "${SYSROOT:-}" "/home/runner/work"; do
     [ -n "$path" ] || continue
     if grep -Fq "$path" <<< "$binary_strings"; then
-        fail "binary embeds build path: $path"
+        matches="$(grep -F "$path" <<< "$binary_strings" | head -5 | tr '\n' ' ')"
+        fail "binary embeds build path '$path': $matches"
     fi
 done
 
