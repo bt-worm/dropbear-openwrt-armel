@@ -32,7 +32,6 @@ case "$link_mode" in
     dynamic)
         expat_link_opts=(--enable-shared --disable-static)
         dbus_link_opts=(--enable-shared --disable-static)
-        command -v chrpath >/dev/null 2>&1 || die "chrpath is required for dynamic builds"
         ;;
     *)
         die "unsupported DBUS_HELPER_LINK_MODE: $link_mode"
@@ -147,78 +146,44 @@ copy_src "$dbus_src" "$work/dbus"
     make -C bus -j"$jobs" dbus-daemon-launch-helper
 )
 if [ "$link_mode" = dynamic ]; then
-    # Install via libtool so the executable is relinked for the target
-    # library paths instead of carrying build-tree RPATH entries.
-    install_stage="$work/install"
-    make -C "$dbus_build/bus" install-libexecPROGRAMS DESTDIR="$install_stage"
-    built_helper="$install_stage/opt/upt/apps/bin/dbus-daemon-launch-helper"
+    # Link the final executable directly with the cross compiler against the
+    # freshly built shared libraries. gcc does not add an RPATH by itself, and
+    # -rpath-link only helps the linker resolve indirect dependencies at link
+    # time, so the result contains no build/staging paths.
+    helper_objects=()
+    for name in activation-helper-bin config-loader-expat \
+        config-parser-common config-parser-trivial desktop-file utils \
+        activation-helper; do
+        obj=""
+        for candidate in "$dbus_build/bus/.libs/${name}.o" \
+            "$dbus_build/bus/${name}.o"; do
+            if [ -f "$candidate" ]; then
+                obj="$candidate"
+                break
+            fi
+        done
+        [ -n "$obj" ] || die "missing helper object: ${name}.o"
+        helper_objects+=("$obj")
+    done
+    internal_lib="$(find "$dbus_build/dbus" -name 'libdbus-internal.a' -print -quit)"
+    [ -n "$internal_lib" ] || die "libdbus-internal.a was not built"
+    "${cross_compile}gcc" $cflags_common $ldflags_common \
+        -o "$pkg_root/dbus-daemon-launch-helper" \
+        "${helper_objects[@]}" "$internal_lib" \
+        -L"$dbus_build/dbus/.libs" -ldbus-1 \
+        -L"$deps_stage/usr/lib" -lexpat \
+        -Wl,-rpath-link,"$dbus_build/dbus/.libs" \
+        -Wl,-rpath-link,"$deps_stage/usr/lib" \
+        -lpthread
 else
     built_helper="$dbus_build/bus/dbus-daemon-launch-helper"
     if [ -f "$dbus_build/bus/.libs/dbus-daemon-launch-helper" ]; then
         built_helper="$dbus_build/bus/.libs/dbus-daemon-launch-helper"
     fi
-fi
-[ -f "$built_helper" ] ||
-    die "dbus-daemon-launch-helper was not built"
-install -m 4755 "$built_helper" \
-    "$pkg_root/dbus-daemon-launch-helper"
-if [ "$link_mode" = dynamic ]; then
-    chrpath --delete "$pkg_root/dbus-daemon-launch-helper" >/dev/null 2>&1 || true
-    # libtool may leave the discarded RPATH string in .dynstr even after the
-    # dynamic tag is gone. Clear those unreferenced entries so the binary does
-    # not leak runner/build paths; string-table offsets stay unchanged.
-    python3 -I - "$pkg_root/dbus-daemon-launch-helper" \
-        "$build_dir" "${SYSROOT:-}" "/home/runner/work" <<'PY'
-import struct
-import sys
-
-binary = sys.argv[1]
-forbidden = [p.encode() for p in sys.argv[2:] if p]
-data = bytearray(open(binary, "rb").read())
-if data[:4] != b"\x7fELF" or data[4] != 1 or data[5] != 1:
-    raise SystemExit("not a little-endian ELF32 file")
-shoff, = struct.unpack_from("<I", data, 0x20)
-shentsize, shnum, shstrndx = struct.unpack_from("<HHH", data, 0x2E)
-if shentsize < 40 or shnum == 0 or shstrndx >= shnum:
-    raise SystemExit("unsupported ELF section table")
-
-def section(index):
-    off = shoff + index * shentsize
-    name, typ, flags, addr, offset, size = struct.unpack_from("<6I", data, off)
-    return name, offset, size
-
-_, shstr_off, shstr_size = section(shstrndx)
-shstr = bytes(data[shstr_off:shstr_off + shstr_size])
-dynstr_off = dynstr_size = None
-for index in range(shnum):
-    name_off, offset, size = section(index)
-    end = shstr.find(b"\0", name_off)
-    name = shstr[name_off:end]
-    if name == b".dynstr":
-        dynstr_off, dynstr_size = offset, size
-        break
-if dynstr_off is None:
-    raise SystemExit("missing .dynstr section")
-
-count = 0
-base = dynstr_off
-limit = dynstr_off + dynstr_size
-for prefix in forbidden:
-    pos = base
-    while True:
-        hit = data.find(prefix, pos, limit)
-        if hit < 0:
-            break
-        end = data.find(b"\0", hit, limit)
-        if end < 0:
-            end = limit
-        data[hit:end] = b"\0" * (end - hit)
-        count += 1
-        pos = end + 1
-open(binary, "wb").write(data)
-if count:
-    print(f"Cleared {count} unreferenced build-path string(s) from .dynstr")
-PY
+    [ -f "$built_helper" ] ||
+        die "dbus-daemon-launch-helper was not built"
+    install -m 4755 "$built_helper" \
+        "$pkg_root/dbus-daemon-launch-helper"
 fi
 "${cross_compile}strip" --strip-unneeded "$pkg_root/dbus-daemon-launch-helper"
 chmod 4755 "$pkg_root/dbus-daemon-launch-helper"
