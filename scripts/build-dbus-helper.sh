@@ -163,9 +163,62 @@ fi
 install -m 4755 "$built_helper" \
     "$pkg_root/dbus-daemon-launch-helper"
 if [ "$link_mode" = dynamic ]; then
-    # chrpath overwrites the stored path in place, unlike patchelf which can
-    # leave the build path behind in .dynstr after removing the RPATH tag.
     chrpath --delete "$pkg_root/dbus-daemon-launch-helper" >/dev/null 2>&1 || true
+    # libtool may leave the discarded RPATH string in .dynstr even after the
+    # dynamic tag is gone. Clear those unreferenced entries so the binary does
+    # not leak runner/build paths; string-table offsets stay unchanged.
+    python3 -I - "$pkg_root/dbus-daemon-launch-helper" \
+        "$build_dir" "${SYSROOT:-}" "/home/runner/work" <<'PY'
+import struct
+import sys
+
+binary = sys.argv[1]
+forbidden = [p.encode() for p in sys.argv[2:] if p]
+data = bytearray(open(binary, "rb").read())
+if data[:4] != b"\x7fELF" or data[4] != 1 or data[5] != 1:
+    raise SystemExit("not a little-endian ELF32 file")
+shoff, = struct.unpack_from("<I", data, 0x20)
+shentsize, shnum, shstrndx = struct.unpack_from("<HHH", data, 0x2E)
+if shentsize < 40 or shnum == 0 or shstrndx >= shnum:
+    raise SystemExit("unsupported ELF section table")
+
+def section(index):
+    off = shoff + index * shentsize
+    name, typ, flags, addr, offset, size = struct.unpack_from("<6I", data, off)
+    return name, offset, size
+
+_, shstr_off, shstr_size = section(shstrndx)
+shstr = bytes(data[shstr_off:shstr_off + shstr_size])
+dynstr_off = dynstr_size = None
+for index in range(shnum):
+    name_off, offset, size = section(index)
+    end = shstr.find(b"\0", name_off)
+    name = shstr[name_off:end]
+    if name == b".dynstr":
+        dynstr_off, dynstr_size = offset, size
+        break
+if dynstr_off is None:
+    raise SystemExit("missing .dynstr section")
+
+count = 0
+base = dynstr_off
+limit = dynstr_off + dynstr_size
+for prefix in forbidden:
+    pos = base
+    while True:
+        hit = data.find(prefix, pos, limit)
+        if hit < 0:
+            break
+        end = data.find(b"\0", hit, limit)
+        if end < 0:
+            end = limit
+        data[hit:end] = b"\0" * (end - hit)
+        count += 1
+        pos = end + 1
+open(binary, "wb").write(data)
+if count:
+    print(f"Cleared {count} unreferenced build-path string(s) from .dynstr")
+PY
 fi
 "${cross_compile}strip" --strip-unneeded "$pkg_root/dbus-daemon-launch-helper"
 chmod 4755 "$pkg_root/dbus-daemon-launch-helper"

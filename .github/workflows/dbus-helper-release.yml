@@ -182,14 +182,6 @@ jobs:
           DBUS_HELPER_LINK_MODE: ${{ env.DBUS_HELPER_LINK_MODE }}
         run: scripts/build-dbus-helper.sh
 
-      - name: Upload staging helper for diagnostics
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: dbus-helper-staging-${{ env.DBUS_HELPER_LINK_MODE }}
-          path: build/dbus-helper-rootfs/
-          if-no-files-found: ignore
-
       - name: Check helper binary
         env:
           BUILD_DIR: ${{ github.workspace }}/build
