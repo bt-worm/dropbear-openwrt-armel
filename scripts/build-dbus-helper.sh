@@ -92,6 +92,8 @@ copy_src "$dbus_src" "$work/dbus"
     STRIP="${cross_compile}strip" \
     CFLAGS="${cflags_common} -ffile-prefix-map=${work}/dbus=dbus" \
     LDFLAGS="$ldflags_common" \
+    EXPAT_CFLAGS="-I${deps_stage}/usr/include" \
+    EXPAT_LIBS="-L${deps_stage}/usr/lib -lexpat" \
     ./configure \
         --host="$host" \
         --build="$build_triplet" \
