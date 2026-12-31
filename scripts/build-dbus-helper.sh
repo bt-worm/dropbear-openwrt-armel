@@ -32,7 +32,7 @@ case "$link_mode" in
     dynamic)
         expat_link_opts=(--enable-shared --disable-static)
         dbus_link_opts=(--enable-shared --disable-static)
-        command -v patchelf >/dev/null 2>&1 || die "patchelf is required for dynamic builds"
+        command -v chrpath >/dev/null 2>&1 || die "chrpath is required for dynamic builds"
         ;;
     *)
         die "unsupported DBUS_HELPER_LINK_MODE: $link_mode"
@@ -163,7 +163,9 @@ fi
 install -m 4755 "$built_helper" \
     "$pkg_root/dbus-daemon-launch-helper"
 if [ "$link_mode" = dynamic ]; then
-    patchelf --remove-rpath "$pkg_root/dbus-daemon-launch-helper"
+    # chrpath overwrites the stored path in place, unlike patchelf which can
+    # leave the build path behind in .dynstr after removing the RPATH tag.
+    chrpath --delete "$pkg_root/dbus-daemon-launch-helper" >/dev/null 2>&1 || true
 fi
 "${cross_compile}strip" --strip-unneeded "$pkg_root/dbus-daemon-launch-helper"
 chmod 4755 "$pkg_root/dbus-daemon-launch-helper"
