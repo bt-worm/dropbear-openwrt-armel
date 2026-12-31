@@ -146,9 +146,17 @@ copy_src "$dbus_src" "$work/dbus"
     make -C dbus -j"$jobs"
     make -C bus -j"$jobs" dbus-daemon-launch-helper
 )
-built_helper="$dbus_build/bus/dbus-daemon-launch-helper"
-if [ -f "$dbus_build/bus/.libs/dbus-daemon-launch-helper" ]; then
-    built_helper="$dbus_build/bus/.libs/dbus-daemon-launch-helper"
+if [ "$link_mode" = dynamic ]; then
+    # Install via libtool so the executable is relinked for the target
+    # library paths instead of carrying build-tree RPATH entries.
+    install_stage="$work/install"
+    make -C "$dbus_build/bus" install-libexecPROGRAMS DESTDIR="$install_stage"
+    built_helper="$install_stage/opt/upt/apps/bin/dbus-daemon-launch-helper"
+else
+    built_helper="$dbus_build/bus/dbus-daemon-launch-helper"
+    if [ -f "$dbus_build/bus/.libs/dbus-daemon-launch-helper" ]; then
+        built_helper="$dbus_build/bus/.libs/dbus-daemon-launch-helper"
+    fi
 fi
 [ -f "$built_helper" ] ||
     die "dbus-daemon-launch-helper was not built"
