@@ -101,9 +101,18 @@ with open(tar_path, "wb") as raw:
             for full, rel in entries:
                 tf.add(full, arcname=rel, recursive=False, filter=normalize)
 
+parents = set()
+parent = ""
+for part in prefix.split("/"):
+    parent = os.path.join(parent, part) if parent else part
+    parents.add(parent)
+parents.discard(prefix)
+
 with tarfile.open(tar_path, mode="r:gz") as tf:
     names = tf.getnames()
     for name in names:
+        if name in parents:
+            continue
         if name != prefix and not name.startswith(prefix + "/"):
             raise SystemExit(f"archive has entry outside prefix: {name}")
     if not any(name == prefix + "/bin/fuse2fs" for name in names):
