@@ -94,8 +94,8 @@ meson setup "$libfuse_build" "$work/libfuse" \
     -Dtests=false \
     -Duseroot=false \
     -Ddisable-mtab=true \
-    -Dinitscriptdir= \
-    -Dudevrulesdir= \
+    -Dinitscriptdir="$prefix/etc/init.d" \
+    -Dudevrulesdir="$prefix/etc/udev/rules.d" \
     -Denable-io-uring=false
 meson compile -C "$libfuse_build" -j "$jobs"
 DESTDIR="$pkg_root" meson install -C "$libfuse_build"
@@ -149,16 +149,29 @@ copy_src "$e2fsprogs_src" "$work/e2fsprogs"
         --disable-fsck \
         --disable-e2initrd-helper \
         --without-libarchive \
+        --with-crond-dir="$prefix/etc/cron.d" \
+        --with-systemd-unit-dir="$prefix/etc/systemd/system" \
+        --with-udev-rules-dir="$prefix/etc/udev/rules.d" \
         ac_cv_path_LDCONFIG=:
     make -j"$jobs"
     make install DESTDIR="$pkg_root"
 )
 
-# Remove build-time-only headers, manuals, pkg-config files, and static
-# archives; keep only the runtime binaries, shared libraries, and config.
+# Remove build-time-only headers, manuals, pkg-config files, static
+# archives, and generated service/cron/udev metadata; keep only runtime
+# binaries, shared libraries, and mke2fs/fuse configuration.
 rm -rf "$staged_prefix/include" "$staged_prefix/share" \
-    "$staged_prefix/lib/pkgconfig" "$staged_prefix/lib"/*.a
+    "$staged_prefix/lib/pkgconfig" "$staged_prefix/lib"/*.a \
+    "$staged_prefix/libexec" "$staged_prefix/etc/udev" \
+    "$staged_prefix/etc/init.d" "$staged_prefix/etc/cron.d" \
+    "$staged_prefix/etc/systemd"
 rm -f "$staged_prefix"/etc/mke2fs.conf.e2fsprogs-new
+
+# The bundle must contain only the configured prefix under PKG_ROOT.
+while IFS= read -r entry; do
+    [ "$entry" = "$pkg_root/opt" ] && continue
+    rm -rf "$entry"
+done < <(find "$pkg_root" -mindepth 1 -maxdepth 1 -print)
 find "$staged_prefix/bin" "$staged_prefix/lib" -type f -print0 |
     while IFS= read -r -d '' file; do
         if file -b "$file" | grep -q '^ELF'; then
