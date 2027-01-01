@@ -34,7 +34,7 @@ done
 [ -d "$staged_prefix/include" ] && fail "headers should not be packaged"
 
 custom_lib_pattern='^(libfuse3\.so\.[0-9]+|libext2fs\.so\.[0-9]+|libe2p\.so\.[0-9]+|libcom_err\.so\.[0-9]+|libss\.so\.[0-9]+|libuuid\.so\.[0-9]+|libblkid\.so\.[0-9]+)$'
-host_lib_pattern='^(libc\.so\.6|libpthread\.so\.0|libdl\.so\.2|librt\.so\.1|libm\.so\.6|libgcc_s\.so\.1)$'
+host_lib_pattern='^(libc\.so\.6|libpthread\.so\.0|libdl\.so\.2|librt\.so\.1|libm\.so\.6|libgcc_s\.so\.1|ld-linux\.so\.3)$'
 
 if ! find "$staged_prefix/lib" -maxdepth 1 -name 'libfuse3.so.*' -print -quit | grep -q .; then
     fail "missing dynamic libfuse3 runtime library"
