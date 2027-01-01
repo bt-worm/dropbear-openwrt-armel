@@ -133,10 +133,10 @@ fsck.ext4  -> e2fsck
 mkdir -p /var/tmp/ext4-mnt
 ```
 
-只读挂载：
+挂载：
 
 ```sh
-fuse2fs -o ro /path/to/image.ext4 /var/tmp/ext4-mnt
+fuse2fs /path/to/image.ext4 /var/tmp/ext4-mnt
 ```
 
 卸载：
@@ -145,15 +145,18 @@ fuse2fs -o ro /path/to/image.ext4 /var/tmp/ext4-mnt
 fusermount3 -u /var/tmp/ext4-mnt
 ```
 
-#### 读写限制
+#### 读写限制和只读说明
 
 `fuse2fs` 基于 libext2fs 在用户空间实现 ext4 操作，不等同于内核 ext4 驱动：
 
-- 使用 journal 的 ext4 文件系统在读写挂载时不会使用日志，fuse2fs 启动时会打印警告；
+- 使用 journal 的 ext4 文件系统在挂载时会打印日志不支持警告；
 - 异常卸载可能导致文件系统损坏，需要使用 `e2fsck -f` 检查；
-- 建议优先只读挂载（`-o ro`）；
-- 如需修改镜像，可在卸载后使用 `e2fsck`、`debugfs`、`resize2fs`、`tune2fs` 等离线工具，或在使用 `fuse2fs` 读写前确认已有备份；
+- **`-o ro` 不会阻止 fuse2fs 以读写方式打开底层镜像**：在 TY4 上实测 e2fsprogs 1.47.4 的 `fuse2fs -o ro` 仍会修改镜像的 superblock/mount count（即使挂载期间没有业务写入）；
+- 如需严格只读检查，使用 `e2fsck -n`、`dumpe2fs`、只读模式的 `debugfs -R ...`（不要加 `-w`），或先复制镜像再挂载；
+- 如需修改镜像，建议先备份，并在卸载后执行 `e2fsck -f`；
 - `fusermount3` 未设置 setuid，按 root 运行时可直接使用；非 root 用户如需挂载，需要额外配置权限。
+
+> 说明：当前构建没有修改上游 e2fsprogs 源码。如果需要让 `fuse2fs -o ro` 在 open 镜像时真正去掉 `EXT2_FLAG_RW`，需要对 e2fsprogs 源码做补丁，实施前应先确认。
 
 ### 离线操作
 
@@ -181,9 +184,10 @@ export PATH=/opt/upt/apps/ext4fs/bin:$PATH
 mke2fs -t ext4 -F /tmp/test.ext4 16M
 e2fsck -f /tmp/test.ext4
 mkdir -p /var/tmp/ext4-mnt
-fuse2fs -o ro /tmp/test.ext4 /var/tmp/ext4-mnt
+fuse2fs /tmp/test.ext4 /var/tmp/ext4-mnt
 ls -la /var/tmp/ext4-mnt
 fusermount3 -u /var/tmp/ext4-mnt
+e2fsck -fn /tmp/test.ext4
 rm -f /tmp/test.ext4
 ```
 
