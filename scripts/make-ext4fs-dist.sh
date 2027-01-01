@@ -62,7 +62,10 @@ for root, dirs, files in os.walk(pkg_root):
         continue
     if not (rel == "opt" or rel == "opt/upt" or rel == "opt/upt/apps" or
             rel == prefix or rel.startswith(prefix + os.sep)):
-        raise SystemExit(f"unexpected staged path: {rel}")
+        entries = []
+        for root2, dirs2, files2 in os.walk(pkg_root):
+            entries.extend(os.path.join(os.path.relpath(root2, pkg_root), n) for n in dirs2 + files2)
+        raise SystemExit(f"unexpected staged path: {rel} (prefix={prefix!r}, pkg_root entries={entries[:50]})")
 
 def normalize(info):
     info.uid = 0
