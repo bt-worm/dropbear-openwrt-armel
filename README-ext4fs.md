@@ -60,7 +60,7 @@ buildroot-1a6bd98fa87996f50f42a27857a9e9f029cc83e0-2-<hash>
 - 禁用 NLS、uuidd、defrag、e2image、fsck wrapper、e2initrd-helper、libarchive；
 - 关闭 libfuse 的 io_uring（Linux 4.19 不支持），不启用 examples/tests，不安装 setuid；
 - 运行时动态依赖 TY4 的 `/lib` glibc 2.30，以及安装目录内的 `lib/libfuse3.so.*`、`lib/libext2fs.so.*`、`lib/libe2p.so.*`、`lib/libcom_err.so.*`、`lib/libss.so.*`、`lib/libuuid.so.*`、`lib/libblkid.so.*`；
-- 二进制/共享库的 RPATH 固定为 `/opt/upt/apps/ext4fs/lib`，不含构建目录或 staging 路径；
+- 二进制/共享库使用基于 `$ORIGIN` 的相对 `RUNPATH`（`$ORIGIN:$ORIGIN/../lib`），不含构建目录或 staging 路径；整个 `/opt/upt/apps/ext4fs` 目录可以移动到其他路径，只要保持 `bin`、`lib`、`etc` 的相对关系不变；
 - 不打包头文件、man 手册、pkg-config 文件和静态库。
 
 ### 构建脚本
@@ -94,7 +94,13 @@ TY4 上的目录说明：
 tar -xzf ext4fs-1.47.4-1-armv7a-softfloat.tar.gz -C /
 ```
 
-安装后目录位于 `/opt/upt/apps/ext4fs`。
+安装后目录位于 `/opt/upt/apps/ext4fs`。该目录可以整体移动到其他路径，库加载通过相对 `$ORIGIN` 搜索，不依赖固定安装路径。
+
+注意：`mke2fs.conf` 和 `fuse.conf` 的默认编译路径仍为 `/opt/upt/apps/ext4fs/etc`。移动目录后：
+
+- `mke2fs` 在没有配置文件时会使用内置默认值（实测可正常创建 ext4 镜像）；
+- 如需使用移动后目录中的配置，可设置 `MKE2FS_CONFIG=<新路径>/etc/mke2fs.conf`；
+- `fusermount3` 对 `fuse.conf` 的路径来自编译期固定值，如依赖其中的选项，需要保持原路径或后续做源码适配。
 
 ## 使用方式
 

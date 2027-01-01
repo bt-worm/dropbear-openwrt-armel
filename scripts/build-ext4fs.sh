@@ -72,7 +72,7 @@ endian = 'little'
 
 [built-in options]
 c_args = ['-O2', '--sysroot=${sysroot}', '-march=armv7-a', '-mfloat-abi=soft', '-ffile-prefix-map=${work}=ext4fs-work']
-c_link_args = ['--sysroot=${sysroot}', '-Wl,-rpath,${prefix}/lib', '-Wl,--enable-new-dtags']
+c_link_args = ['--sysroot=${sysroot}', '-Wl,-rpath,\$ORIGIN:\$ORIGIN/../lib', '-Wl,--enable-new-dtags']
 EOF
 
 meson setup "$libfuse_build" "$work/libfuse" \
@@ -106,8 +106,9 @@ find "$staged_prefix/lib" -maxdepth 1 -name 'libfuse3.so*' -print -quit |
     grep -q . || die "dynamic libfuse3 was not staged"
 
 # Build e2fsprogs dynamically. Private libuuid/libblkid are enabled because
-# TY4 has neither system libuuid nor system libblkid. Runtime RPATH points to
-# the final prefix library directory, not to the build/staging paths.
+# TY4 has neither system libuuid nor system libblkid. Runtime RUNPATH is
+# relative ($ORIGIN:$ORIGIN/../lib), so the whole ext4fs directory can be moved
+# while preserving bin/lib/etc layout.
 echo "=== Building e2fsprogs ${e2fsprogs_version} (dynamic) ==="
 copy_src "$e2fsprogs_src" "$work/e2fsprogs"
 (
@@ -121,7 +122,7 @@ copy_src "$e2fsprogs_src" "$work/e2fsprogs"
     STRIP="${cross_compile}strip" \
     BUILD_CC="$(command -v gcc)" \
     CFLAGS="${cflags_common} -ffile-prefix-map=${work}=ext4fs-work" \
-    LDFLAGS="${ldflags_common} -Wl,-rpath,${prefix}/lib -Wl,--enable-new-dtags" \
+    LDFLAGS="${ldflags_common}" \
     ./configure \
         --host="$host" \
         --build="$build_triplet" \
@@ -153,6 +154,13 @@ copy_src "$e2fsprogs_src" "$work/e2fsprogs"
         --with-systemd-unit-dir="$prefix/etc/systemd/system" \
         --with-udev-rules-dir="$prefix/etc/udev/rules.d" \
         ac_cv_path_LDCONFIG=:
+    # Use a relocatable RUNPATH for binaries and shared libraries. The doubled
+    # dollars and single quotes survive make expansion and reach the linker
+    # as literal $ORIGIN entries.
+    cat >> MCONFIG <<'EOF'
+LDFLAGS += '-Wl,-rpath,$$ORIGIN:$$ORIGIN/../lib' -Wl,--enable-new-dtags
+LDFLAGS_SHLIB += '-Wl,-rpath,$$ORIGIN:$$ORIGIN/../lib' -Wl,--enable-new-dtags
+EOF
     make -j"$jobs"
     make install DESTDIR="$pkg_root"
 )

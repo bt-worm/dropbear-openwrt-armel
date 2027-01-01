@@ -46,6 +46,7 @@ fi
 check_elf() {
     local file="$1" kind="$2"
     local header attrs phdr dynamic needed version_info lib
+    local saw_origin=0 has_custom_needed=0
 
     header="$("$readelf" -h "$file")"
     grep -Eq 'Class:[[:space:]]+ELF32' <<< "$header" || fail "$file is not ELF32"
@@ -78,8 +79,10 @@ check_elf() {
         [ -n "$rpath" ] || continue
         IFS=':' read -r -a parts <<< "$rpath"
         for part in "${parts[@]}"; do
-            [ "$part" = "$prefix/lib" ] ||
-                fail "$file has unexpected RPATH/RUNPATH entry: $part"
+            case "$part" in
+                '$ORIGIN'|'$ORIGIN/../lib') saw_origin=1 ;;
+                *) fail "$file has unexpected RPATH/RUNPATH entry: $part" ;;
+            esac
         done
     done < <(sed -n 's/.*(\(RPATH\|RUNPATH\)).*\[\(.*\)\]/\2/p' <<< "$dynamic")
 
@@ -92,12 +95,17 @@ check_elf() {
         if grep -Eq "$host_lib_pattern" <<< "$lib"; then
             :
         elif grep -Eq "$custom_lib_pattern" <<< "$lib"; then
+            has_custom_needed=1
             [ -e "$staged_prefix/lib/$lib" ] ||
                 fail "$file needs $lib but it is not staged in lib/"
         else
             fail "$file has unexpected shared library dependency: $lib"
         fi
     done <<< "$needed"
+
+    if [ "$has_custom_needed" = 1 ] && [ "$saw_origin" != 1 ]; then
+        fail "$file needs bundled libraries but has no relative \$ORIGIN RUNPATH"
+    fi
 
     version_info="$("$readelf" --version-info "$file")"
     if grep -q 'GLIBC_PRIVATE' <<< "$version_info"; then

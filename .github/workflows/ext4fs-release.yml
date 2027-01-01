@@ -234,7 +234,7 @@ jobs:
           - libfuse ${LIBFUSE_VERSION} (\`libfuse3\`, \`fusermount3\`)
           - ARMv7-A EABI5 soft-float, glibc 2.30
           - Dynamic linking; runtime libraries are included under \`/opt/upt/apps/ext4fs/lib\`
-          - Runtime RPATH is \`/opt/upt/apps/ext4fs/lib\`
+          - Relocatable RUNPATH `\$ORIGIN:\$ORIGIN/../lib`; the whole ext4fs directory can be moved
           - Extract at \`/\`: \`tar -xzf ext4fs-${E2FSPROGS_VERSION}-${PKG_RELEASE}-armv7a-softfloat.tar.gz -C /\`
 
           Uses the TY4 kernel's built-in FUSE support (\`CONFIG_FUSE_FS=y\`, \`/dev/fuse\`).
