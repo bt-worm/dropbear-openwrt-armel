@@ -1,0 +1,255 @@
+name: Build and release ext4 userspace tools
+
+on:
+  push:
+    tags:
+      - "ext4fs-v*"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  E2FSPROGS_VERSION: "1.47.4"
+  LIBFUSE_VERSION: "3.18.3"
+  PKG_RELEASE: "1"
+  PREFIX: "/opt/upt/apps/ext4fs"
+  E2FSPROGS_TARBALL_URL: "https://mirrors.edge.kernel.org/pub/linux/kernel/people/tytso/e2fsprogs/v1.47.4/e2fsprogs-1.47.4.tar.gz"
+  E2FSPROGS_TARBALL_SHA256: "da274408bebbfd13a5a2fc3cfc66e3ffff17c48534673aa67f88d49b99123b96"
+  LIBFUSE_TARBALL_URL: "https://github.com/libfuse/libfuse/releases/download/fuse-3.18.3/fuse-3.18.3.tar.gz"
+  LIBFUSE_TARBALL_SHA256: "bcd19582c5e30f7fe45dd86a5540e998590aa01903afc7ebcbeea6c8ac5421ee"
+  BUILDROOT_COMMIT: "1a6bd98fa87996f50f42a27857a9e9f029cc83e0"
+  BUILDROOT_TOOLCHAIN_REV: "2"
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 180
+    steps:
+      - name: Checkout package repository
+        uses: actions/checkout@v4
+
+      - name: Validate release tag
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          set -euo pipefail
+          expected="ext4fs-v${E2FSPROGS_VERSION}-${PKG_RELEASE}"
+          if [ "${GITHUB_REF_NAME}" != "$expected" ]; then
+            echo "::error::Tag must be ${expected}, got ${GITHUB_REF_NAME}"
+            exit 1
+          fi
+
+      - name: Set SOURCE_DATE_EPOCH
+        run: |
+          epoch="$(git log -1 --format=%ct)"
+          echo "SOURCE_DATE_EPOCH=${epoch}" >> "$GITHUB_ENV"
+
+      - name: Restore Buildroot toolchain cache
+        id: buildroot_cache
+        uses: actions/cache@v4
+        with:
+          path: buildroot-output/host
+          key: buildroot-${{ env.BUILDROOT_COMMIT }}-${{ env.BUILDROOT_TOOLCHAIN_REV }}-${{ hashFiles('ci/buildroot-armel.config') }}
+
+      - name: Checkout Buildroot source
+        if: steps.buildroot_cache.outputs.cache-hit != 'true'
+        uses: actions/checkout@v4
+        with:
+          repository: buildroot/buildroot
+          ref: ${{ env.BUILDROOT_COMMIT }}
+          path: src/buildroot
+          fetch-depth: 1
+
+      - name: Build Buildroot ARMv7-A soft-float toolchain
+        if: steps.buildroot_cache.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          command -v docker >/dev/null 2>&1 || {
+            echo "docker is required for the Buildroot toolchain" >&2
+            exit 1
+          }
+          docker run --rm \
+            -v "$PWD:$PWD" \
+            -w "$PWD" \
+            -e HOST_UID="$(id -u)" \
+            -e HOST_GID="$(id -g)" \
+            debian:bullseye \
+            bash -euo pipefail -c '
+              export DEBIAN_FRONTEND=noninteractive
+              find /etc/apt -type f \( -name "*.list" -o -name "*.sources" \) \
+                -exec sed -i \
+                  -e "s|https\?://deb\.debian\.org/|http://archive.debian.org/|g" {} +
+              export FORCE_UNSAFE_CONFIGURE=1
+              apt-get -o Acquire::Check-Valid-Until=false update
+              apt-get install -y --no-install-recommends \
+                build-essential bison flex gawk gettext texinfo patch perl python3 \
+                libncurses-dev libssl-dev libgmp-dev libmpfr-dev libmpc-dev \
+                unzip rsync bc cpio file wget curl ca-certificates bzip2 \
+                xz-utils gzip
+              make -C src/buildroot \
+                O="$PWD/buildroot-output" \
+                BR2_DEFCONFIG="$PWD/ci/buildroot-armel.config" \
+                defconfig
+              make -C src/buildroot \
+                O="$PWD/buildroot-output" \
+                -j"$(nproc)" \
+                toolchain
+              chown -R "${HOST_UID}:${HOST_GID}" buildroot-output
+            '
+
+      - name: Verify and select Buildroot ARMv7-A soft-float toolchain
+        run: |
+          set -euo pipefail
+          gcc_bin="$(find -L "$PWD/buildroot-output/host/bin" -maxdepth 1 -type f \
+            -name '*-gcc' -perm -u+x -print -quit)"
+          if [ -z "$gcc_bin" ]; then
+            echo "Buildroot toolchain has no cross gcc" >&2
+            exit 1
+          fi
+          cross="${gcc_bin%gcc}"
+
+          sysroot="$("${cross}gcc" -print-sysroot || true)"
+          if [ -z "$sysroot" ] || [ ! -d "$sysroot" ]; then
+            sysroot="$(find -L "$PWD/buildroot-output/host" -type d -name sysroot -print -quit)"
+          fi
+          if [ -z "$sysroot" ] || [ ! -d "$sysroot" ]; then
+            echo "Buildroot toolchain has no sysroot" >&2
+            exit 1
+          fi
+
+          "$GITHUB_WORKSPACE/scripts/verify-toolchain.sh" "$cross" "$sysroot"
+          host="$("${cross}gcc" -dumpmachine)"
+          {
+            echo "CROSS_COMPILE=${cross}"
+            echo "CROSS_HOST=${host}"
+            echo "SYSROOT=${sysroot}"
+          } >> "$GITHUB_ENV"
+          echo "Using verified Buildroot ARMv7-A soft-float toolchain: ${cross} (${host})"
+
+      - name: Install host build tools
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential binutils pkg-config meson ninja-build gperf \
+            autoconf automake libtool bison flex gettext perl python3 \
+            ca-certificates curl wget file xz-utils bzip2 gzip tar
+          meson --version
+          ninja --version
+          pkg-config --version
+
+      - name: Download e2fsprogs and libfuse sources
+        run: |
+          set -euo pipefail
+          dest="${RUNNER_TEMP}/ext4fs-source"
+          rm -rf "$dest"
+          mkdir -p "$dest" src
+
+          fetch() {
+            local url="$1" sha="$2" file="$3"
+            curl -fsSL --retry 3 --retry-delay 5 -o "$dest/$file" "$url"
+            printf '%s  %s\n' "$sha" "$dest/$file" | sha256sum -c -
+          }
+
+          fetch "$E2FSPROGS_TARBALL_URL" "$E2FSPROGS_TARBALL_SHA256" e2fsprogs.tar.gz
+          tar -xzf "$dest/e2fsprogs.tar.gz" -C src
+          [ -f "src/e2fsprogs-${E2FSPROGS_VERSION}/configure" ] || {
+            echo "e2fsprogs source tarball has no expected configure" >&2
+            exit 1
+          }
+
+          fetch "$LIBFUSE_TARBALL_URL" "$LIBFUSE_TARBALL_SHA256" libfuse.tar.gz
+          tar -xzf "$dest/libfuse.tar.gz" -C src
+          [ -f "src/fuse-${LIBFUSE_VERSION}/meson.build" ] || {
+            echo "libfuse source tarball has no expected meson.build" >&2
+            exit 1
+          }
+
+      - name: Build dynamic ext4 userspace tools
+        env:
+          BUILD_DIR: ${{ github.workspace }}/build
+          PKG_ROOT: ${{ github.workspace }}/build/ext4fs-rootfs
+          PREFIX: ${{ env.PREFIX }}
+          E2FSPROGS_VERSION: ${{ env.E2FSPROGS_VERSION }}
+          E2FSPROGS_SRC: ${{ github.workspace }}/src/e2fsprogs-${{ env.E2FSPROGS_VERSION }}
+          LIBFUSE_VERSION: ${{ env.LIBFUSE_VERSION }}
+          LIBFUSE_SRC: ${{ github.workspace }}/src/fuse-${{ env.LIBFUSE_VERSION }}
+        run: scripts/build-ext4fs.sh
+
+      - name: Check ext4fs binaries and layout
+        env:
+          BUILD_DIR: ${{ github.workspace }}/build
+          PKG_ROOT: ${{ github.workspace }}/build/ext4fs-rootfs
+          PREFIX: ${{ env.PREFIX }}
+          E2FSPROGS_VERSION: ${{ env.E2FSPROGS_VERSION }}
+          LIBFUSE_VERSION: ${{ env.LIBFUSE_VERSION }}
+        run: scripts/check-ext4fs.sh
+
+      - name: Create tarball and checksum
+        env:
+          PKG_ROOT: ${{ github.workspace }}/build/ext4fs-rootfs
+          PREFIX: ${{ env.PREFIX }}
+          DIST_DIR: ${{ github.workspace }}/dist
+          E2FSPROGS_VERSION: ${{ env.E2FSPROGS_VERSION }}
+          PKG_RELEASE: ${{ env.PKG_RELEASE }}
+        run: scripts/make-ext4fs-dist.sh
+
+      - name: Upload ext4fs artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ext4fs-tar
+          path: dist/
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/ext4fs-v')
+    needs: build
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    steps:
+      - name: Download ext4fs artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: ext4fs-tar
+          path: dist
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          tag="${GITHUB_REF_NAME}"
+          expected="ext4fs-v${E2FSPROGS_VERSION}-${PKG_RELEASE}"
+          if [ "$tag" != "$expected" ]; then
+            echo "::error::Tag must be ${expected}, got ${tag}"
+            exit 1
+          fi
+
+          cat > release-notes.md <<EOF
+          Dynamic userspace ext2/ext3/ext4 tools for TY4 (FUSE-based, no kernel ext4 or loop support required).
+
+          - e2fsprogs ${E2FSPROGS_VERSION} (\`fuse2fs\`, \`mke2fs\`, \`e2fsck\`, \`resize2fs\`, \`tune2fs\`, \`dumpe2fs\`, \`debugfs\`, \`blkid\`)
+          - libfuse ${LIBFUSE_VERSION} (\`libfuse3\`, \`fusermount3\`)
+          - ARMv7-A EABI5 soft-float, glibc 2.30
+          - Dynamic linking; runtime libraries are included under \`/opt/upt/apps/ext4fs/lib\`
+          - Runtime RPATH is \`/opt/upt/apps/ext4fs/lib\`
+          - Extract at \`/\`: \`tar -xzf ext4fs-${E2FSPROGS_VERSION}-${PKG_RELEASE}-armv7a-softfloat.tar.gz -C /\`
+
+          Uses the TY4 kernel's built-in FUSE support (\`CONFIG_FUSE_FS=y\`, \`/dev/fuse\`).
+          Expected installation path: \`/opt/upt/apps/ext4fs\`.
+          EOF
+
+          assets=(dist/ext4fs-*.tar.gz dist/SHA256SUMS)
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" "${assets[@]}" --clobber
+            gh release edit "$tag" \
+              --title "ext4fs ${E2FSPROGS_VERSION}-${PKG_RELEASE}" \
+              --notes-file release-notes.md
+          else
+            gh release create "$tag" "${assets[@]}" \
+              --verify-tag \
+              --title "ext4fs ${E2FSPROGS_VERSION}-${PKG_RELEASE}" \
+              --notes-file release-notes.md
+          fi
