@@ -131,7 +131,7 @@ jobs:
           set -euo pipefail
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            build-essential binutils pkg-config meson ninja-build gperf \
+            build-essential binutils pkg-config patchelf meson ninja-build gperf \
             autoconf automake libtool bison flex gettext perl python3 \
             ca-certificates curl wget file xz-utils bzip2 gzip tar
           meson --version

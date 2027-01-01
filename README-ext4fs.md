@@ -65,7 +65,7 @@ buildroot-1a6bd98fa87996f50f42a27857a9e9f029cc83e0-2-<hash>
 
 ### 构建脚本
 
-- `scripts/build-ext4fs.sh`：交叉编译 libfuse 3.18.3 和 e2fsprogs 1.47.4，安装到 staging 的 `/opt/upt/apps/ext4fs`；
+- `scripts/build-ext4fs.sh`：交叉编译 libfuse 3.18.3 和 e2fsprogs 1.47.4，安装到 staging 的 `/opt/upt/apps/ext4fs`，并使用 host 侧 `patchelf` 将所有打包 ELF 的 `RUNPATH` 统一规范为 `$ORIGIN:$ORIGIN/../lib`；
 - `scripts/check-ext4fs.sh`：检查 ELF 架构、ARMv7-A、EABI5 软浮点、解释器、动态依赖、RPATH、GLIBC 符号版本（不得高于 2.30）、无构建路径泄漏，以及工具和符号链接；
 - `scripts/make-ext4fs-dist.sh`：生成 `ext4fs-1.47.4-1-armv7a-softfloat.tar.gz` 和 `SHA256SUMS`。
 

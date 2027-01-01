@@ -21,7 +21,7 @@ die() {
 for tool in gcc ar ranlib strip; do
     [ -x "${cross_compile}${tool}" ] || die "missing cross tool: ${cross_compile}${tool}"
 done
-for tool in meson ninja pkg-config make perl file tar gzip bzip2 xz; do
+for tool in meson ninja pkg-config patchelf make perl file tar gzip bzip2 xz; do
     command -v "$tool" >/dev/null 2>&1 || die "missing host tool: $tool"
 done
 case "$prefix" in
@@ -183,6 +183,10 @@ done < <(find "$pkg_root" -mindepth 1 -maxdepth 1 -print)
 find "$staged_prefix/bin" "$staged_prefix/lib" -type f -print0 |
     while IFS= read -r -d '' file; do
         if file -b "$file" | grep -q '^ELF'; then
+            # Meson's own rpath handling can drop entries for targets that link
+            # in-tree libraries (mount.fuse3 ended up with only $ORIGIN).
+            # Normalize every packaged ELF to the relocatable layout.
+            patchelf --set-rpath '$ORIGIN:$ORIGIN/../lib' "$file"
             "${cross_compile}strip" --strip-unneeded "$file"
         fi
     done
