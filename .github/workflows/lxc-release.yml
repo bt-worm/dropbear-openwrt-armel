@@ -11,7 +11,7 @@ permissions:
 
 env:
   LXC_VERSION: "6.0.6"
-  PKG_RELEASE: "1"
+  PKG_RELEASE: "2"
   PREFIX: "/opt/upt/apps/lxc"
   LXC_TARBALL_URL: "https://github.com/lxc/lxc/releases/download/v6.0.6/lxc-6.0.6.tar.gz"
   LXC_TARBALL_SHA256: "b0ba4537258d2b848fd07dedb1044dab132de3fb3f1976d240da40a7dee1b8cf"
@@ -27,6 +27,9 @@ env:
   OPENSSL_VERSION: "1.1.1k"
   OPENSSL_TARBALL_URL: "https://www.openssl.org/source/old/1.1.1/openssl-1.1.1k.tar.gz"
   OPENSSL_TARBALL_SHA256: "892a0875b9872acd04a9fde79b1f943075d5ea162415de3047c327df33fbaee5"
+  LIBSECCOMP_VERSION: "2.5.5"
+  LIBSECCOMP_TARBALL_URL: "https://github.com/seccomp/libseccomp/releases/download/v2.5.5/libseccomp-2.5.5.tar.gz"
+  LIBSECCOMP_TARBALL_SHA256: "248a2c8a4d9b9858aa6baf52712c34afefcf9c9e94b76dce02c1c9aa25fb3375"
   BUILDROOT_COMMIT: "1a6bd98fa87996f50f42a27857a9e9f029cc83e0"
   BUILDROOT_TOOLCHAIN_REV: "2"
 
@@ -144,7 +147,7 @@ jobs:
           set -euo pipefail
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            build-essential binutils pkg-config meson ninja-build gperf \
+            build-essential binutils pkg-config patchelf meson ninja-build gperf \
             autoconf automake libtool bison flex perl python3 \
             ca-certificates curl wget file xz-utils bzip2 gzip tar
           meson --version
@@ -199,6 +202,13 @@ jobs:
             exit 1
           }
 
+          fetch "$LIBSECCOMP_TARBALL_URL" "$LIBSECCOMP_TARBALL_SHA256" libseccomp.tar.gz
+          tar -xzf "$dest/libseccomp.tar.gz" -C src
+          [ -f "src/libseccomp-${LIBSECCOMP_VERSION}/configure" ] || {
+            echo "libseccomp source tarball has no expected configure" >&2
+            exit 1
+          }
+
       - name: Build LXC and stage files
         env:
           BUILD_DIR: ${{ github.workspace }}/build
@@ -208,11 +218,13 @@ jobs:
           DBUS_SRC: ${{ github.workspace }}/src/dbus-${{ env.DBUS_VERSION }}
           EXPAT_SRC: ${{ github.workspace }}/src/expat-${{ env.EXPAT_VERSION }}
           OPENSSL_SRC: ${{ github.workspace }}/src/openssl-${{ env.OPENSSL_VERSION }}
+          LIBSECCOMP_SRC: ${{ github.workspace }}/src/libseccomp-${{ env.LIBSECCOMP_VERSION }}
           LXC_VERSION: ${{ env.LXC_VERSION }}
           LIBCAP_VERSION: ${{ env.LIBCAP_VERSION }}
           DBUS_VERSION: ${{ env.DBUS_VERSION }}
           EXPAT_VERSION: ${{ env.EXPAT_VERSION }}
           OPENSSL_VERSION: ${{ env.OPENSSL_VERSION }}
+          LIBSECCOMP_VERSION: ${{ env.LIBSECCOMP_VERSION }}
           PREFIX: ${{ env.PREFIX }}
         run: scripts/build-lxc.sh
 
@@ -270,12 +282,14 @@ jobs:
           LXC ${LXC_VERSION}-${PKG_RELEASE} for ARMv7-A EABI5 soft-float.
 
           - Built with the Buildroot 2020.02.12 ARMv7-A soft-float glibc 2.30 toolchain
-          - Cgroup v1 support retained, libcap enabled, tools-multicall enabled, and separate lxc-* tools also installed
+          - Cgroup v1 support retained, libcap enabled, libseccomp enabled, tools-multicall enabled, and separate lxc-* tools also installed
           - Privileged containers, directory rootfs, veth, bridge, and macvlan support retained
-          - libseccomp, libselinux, libpam-cgfs, AppArmor, and documentation disabled
+          - libseccomp 2.5.5 support enabled; runtime \`libseccomp.so.2\` is bundled under \`lib/\`
+          - libselinux, libpam-cgfs, AppArmor, and documentation disabled
           - ZFS, Btrfs, and LVM storage backends have no upstream build-time disable switch in LXC 6.0.6 and require no extra linked libraries; they are left as upstream built-in runtime code
           - Lua and Python bindings are not built by LXC 6.0.6's core build
-          - Links against target-provided \`libcap.so.2\`, \`libdbus-1.so.3\`, \`libcrypto.so.1.1\`/\`libssl.so.1.1\` (OpenSSL 1.1.1k), \`libgcc_s.so.1\`, and glibc 2.30 libraries
+          - Links against target-provided \`libcap.so.2\`, \`libdbus-1.so.3\`, \`libcrypto.so.1.1\`/\`libssl.so.1.1\` (OpenSSL 1.1.1k), \`libgcc_s.so.1\`, and glibc 2.30 libraries, plus bundled \`libseccomp.so.2\`
+          - RUNPATH is \`$ORIGIN:$ORIGIN/../lib:$ORIGIN/../../lib\`; bundled \`libseccomp.so.2\` is found relative to \`lib/\`
           - Not an OpenWrt ipk; the tarball top level maps directly to \`/opt/upt/apps/lxc\` (\`bin/\`, \`sbin/\`, \`lib/\`, \`libexec/\`, \`etc/\`, \`share/\`, \`var/\`)
           - Default lxcpath is \`/opt/upt/apps/lxc/var/lib/lxc\`; sysconfdir is \`/opt/upt/apps/lxc/etc\`
 

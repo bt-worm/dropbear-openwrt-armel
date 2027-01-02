@@ -29,7 +29,9 @@ grep -qE '^#define HAVE_DBUS 1$' "$config_h" ||
     fail "dbus was not detected by the LXC build"
 grep -qE '^#define HAVE_OPENSSL 1$' "$config_h" ||
     fail "openssl was not detected by the LXC build"
-for macro in HAVE_SECCOMP HAVE_SELINUX HAVE_APPARMOR; do
+grep -qE '^#define HAVE_SECCOMP 1$' "$config_h" ||
+    fail "libseccomp was not detected by the LXC build"
+for macro in HAVE_SELINUX HAVE_APPARMOR; do
     if grep -qE "^#define ${macro} 1$" "$config_h"; then
         fail "${macro} must be disabled"
     fi
@@ -97,6 +99,10 @@ done <<< "$required_files"
     fail "missing liblxc.so.1"
 liblxc_real="$(find "$pkg_root/lib" -maxdepth 1 -type f -name 'liblxc.so.*' -print -quit)"
 [ -n "$liblxc_real" ] || fail "missing liblxc shared library"
+[ -f "$pkg_root/lib/libseccomp.so.2" ] || [ -L "$pkg_root/lib/libseccomp.so.2" ] ||
+    fail "missing bundled libseccomp.so.2"
+libseccomp_real="$(find "$pkg_root/lib" -maxdepth 1 -type f -name 'libseccomp.so.2.*' -print -quit)"
+[ -n "$libseccomp_real" ] || fail "missing bundled libseccomp shared library"
 [ -d "$pkg_root/var/lib/lxc" ] || fail "missing var/lib/lxc"
 [ -d "$pkg_root/var/cache/lxc" ] || fail "missing var/cache/lxc"
 
@@ -111,7 +117,8 @@ if find "$pkg_root" -type f \( -name '*.ipk' -o -name 'control' -o -name 'Packag
     grep -q .; then
     fail "OpenWrt ipk metadata must not be shipped"
 fi
-if find "$pkg_root" -type f \( -name 'pam_cgfs.so' -o -name 'libseccomp.so*' \
+[ ! -e "$pkg_root/lib/libseccomp.so" ] || fail "development symlink lib/libseccomp.so must not be shipped"
+if find "$pkg_root" -type f \( -name 'pam_cgfs.so' \
     -o -name 'libselinux.so*' -o -name 'libapparmor.so*' -o -name 'libpam.so*' \
     -o -name 'liblua.so*' -o -name '*python*.so*' -o -name 'libcap.so*' \
     -o -name 'libdbus-1.so*' -o -name 'libexpat.so*' -o -name 'libcrypto.so*' \
@@ -195,7 +202,7 @@ while IFS= read -r -d '' file; do
         [ -n "$lib" ] || continue
         seen_needed["$lib"]=1
         case "$lib" in
-            ld-linux.so.3|libc.so.6|libm.so.6|libpthread.so.0|librt.so.1|libdl.so.2|libutil.so.1|libresolv.so.2|libcrypt.so.1|libgcc_s.so.1|libcap.so.2|libdbus-1.so.3|libcrypto.so.1.1|libssl.so.1.1|liblxc.so.1)
+            ld-linux.so.3|libc.so.6|libm.so.6|libpthread.so.0|librt.so.1|libdl.so.2|libutil.so.1|libresolv.so.2|libcrypt.so.1|libgcc_s.so.1|libcap.so.2|libdbus-1.so.3|libcrypto.so.1.1|libssl.so.1.1|libseccomp.so.2|liblxc.so.1)
                 ;;
             *)
                 fail "unexpected shared library dependency '$lib' in $file"
@@ -245,8 +252,8 @@ while IFS= read -r -d '' file; do
 done < <(find "$pkg_root" -type f -print0)
 
 [ "$elf_count" -gt 0 ] || fail "no ELF files found in $pkg_root"
-for lib in libcap.so.2 libdbus-1.so.3 libcrypto.so.1.1; do
+for lib in libcap.so.2 libdbus-1.so.3 libcrypto.so.1.1 libseccomp.so.2; do
     [ -n "${seen_needed[$lib]:-}" ] || fail "expected runtime dependency not linked: $lib"
 done
 
-echo "LXC checks passed: ARMv7-A EABI5 soft-float, glibc <= 2.30, ${elf_count} ELF files, cgroup v1, libcap, dbus, openssl, multicall tools"
+echo "LXC checks passed: ARMv7-A EABI5 soft-float, glibc <= 2.30, ${elf_count} ELF files, cgroup v1, libcap, dbus, openssl, libseccomp, multicall tools"

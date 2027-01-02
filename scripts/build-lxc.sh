@@ -14,6 +14,8 @@ expat_version="${EXPAT_VERSION:-2.2.10}"
 expat_src="${EXPAT_SRC:-$repo_root/src/expat-${expat_version}}"
 openssl_version="${OPENSSL_VERSION:-1.1.1k}"
 openssl_src="${OPENSSL_SRC:-$repo_root/src/openssl-${openssl_version}}"
+seccomp_version="${LIBSECCOMP_VERSION:-2.5.5}"
+seccomp_src="${LIBSECCOMP_SRC:-$repo_root/src/libseccomp-${seccomp_version}}"
 prefix="${PREFIX:-/opt/upt/apps/lxc}"
 cross_compile="${CROSS_COMPILE:?CROSS_COMPILE must point to the cross-toolchain prefix}"
 sysroot="${SYSROOT:?SYSROOT must point to the target sysroot}"
@@ -27,7 +29,7 @@ die() {
 for tool in gcc ar ranlib strip; do
     [ -x "${cross_compile}${tool}" ] || die "missing cross tool: ${cross_compile}${tool}"
 done
-for tool in meson ninja pkg-config make perl tar gzip bzip2 xz; do
+for tool in meson ninja pkg-config patchelf make perl tar gzip bzip2 xz; do
     command -v "$tool" >/dev/null 2>&1 || die "missing host tool: $tool"
 done
 [ -f "${sysroot}/usr/include/stdio.h" ] || die "invalid sysroot: ${sysroot}"
@@ -36,6 +38,7 @@ done
 [ -f "${dbus_src}/configure" ] || die "dbus source not found: ${dbus_src}"
 [ -f "${expat_src}/configure" ] || die "expat source not found: ${expat_src}"
 [ -f "${openssl_src}/Configure" ] || die "OpenSSL source not found: ${openssl_src}"
+[ -f "${seccomp_src}/configure" ] || die "libseccomp source not found: ${seccomp_src}"
 
 work="$build_dir/lxc-work"
 deps_stage="$work/deps"
@@ -193,6 +196,40 @@ copy_src "$openssl_src" "$work/openssl"
 [ -f "$deps_stage/usr/include/openssl/evp.h" ] || die "OpenSSL headers were not staged"
 [ -f "$deps_stage/usr/lib/pkgconfig/openssl.pc" ] || die "openssl.pc was not staged"
 
+# Build libseccomp 2.5.5 and bundle its runtime library with LXC, because the
+# target system does not provide libseccomp. Only include/ and src/ are built;
+# tools, tests, and documentation are not needed.
+echo "=== Building libseccomp ${seccomp_version} staging dependency ==="
+copy_src "$seccomp_src" "$work/libseccomp"
+(
+    cd "$work/libseccomp"
+    CC="${cross_compile}gcc" \
+    AR="${cross_compile}ar" \
+    RANLIB="${cross_compile}ranlib" \
+    STRIP="${cross_compile}strip" \
+    CFLAGS="${cflags_common} -ffile-prefix-map=${work}/libseccomp=libseccomp" \
+    LDFLAGS="$ldflags_common" \
+    ./configure \
+        --host="$host" \
+        --build="$build_triplet" \
+        --prefix=/usr \
+        --libdir=/usr/lib \
+        --includedir=/usr/include \
+        --enable-shared \
+        --disable-static \
+        --disable-python
+    make -C include -j"$jobs"
+    make -C src -j"$jobs"
+    make -C include install DESTDIR="$deps_stage"
+    make -C src install DESTDIR="$deps_stage"
+    install -d "$deps_stage/usr/lib/pkgconfig"
+    install -m 0644 libseccomp.pc "$deps_stage/usr/lib/pkgconfig/libseccomp.pc"
+)
+[ -f "$deps_stage/usr/include/seccomp.h" ] || die "libseccomp headers were not staged"
+[ -f "$deps_stage/usr/lib/pkgconfig/libseccomp.pc" ] || die "libseccomp.pc was not staged"
+libseccomp_real="$(find "$deps_stage/usr/lib" -maxdepth 1 -type f -name 'libseccomp.so.2.*' -print -quit)"
+[ -n "$libseccomp_real" ] || die "libseccomp shared library was not staged"
+
 cat > "$pkg_config_wrapper" <<EOF
 #!/bin/sh
 export PKG_CONFIG_SYSROOT_DIR="$deps_stage"
@@ -254,7 +291,7 @@ meson setup "$lxc_build" "$work/lxc" \
     -Dtools-multicall=true \
     -Dcommands=true \
     -Dcapabilities=true \
-    -Dseccomp=false \
+    -Dseccomp=true \
     -Dselinux=false \
     -Dapparmor=false \
     -Dpam-cgroup=false \
@@ -284,6 +321,13 @@ rm -rf "$pkg_root/include" "$pkg_root/lib/pkgconfig" \
     "$pkg_root/share/man" "$pkg_root/share/doc" "$pkg_root/share/info"
 find "$pkg_root" -type f -name '*.a' -delete
 rm -f "$pkg_root/lib/liblxc.so"
+
+# Bundle only the runtime libseccomp shared library and its SONAME symlink.
+libseccomp_base="$(basename "$libseccomp_real")"
+cp -a "$libseccomp_real" "$pkg_root/lib/$libseccomp_base"
+ln -sf "$libseccomp_base" "$pkg_root/lib/libseccomp.so.2"
+patchelf --set-rpath '$ORIGIN:$ORIGIN/../lib:$ORIGIN/../../lib' \
+    "$pkg_root/lib/$libseccomp_base"
 
 # Strip ELF files while preserving scripts and setuid helper mode.
 while IFS= read -r -d '' file; do

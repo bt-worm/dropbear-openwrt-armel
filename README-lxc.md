@@ -14,6 +14,8 @@
   - glibc 2.30 组件：`libpthread.so.0`、`librt.so.1`、`libdl.so.2`、`libutil.so.1`、`libm.so.6`
   - `libgcc_s.so.1`
 
+目标系统不提供 `libseccomp.so.2`，因此本产物将 libseccomp 2.5.5 的运行时共享库 `libseccomp.so.2` 打包在 `/opt/upt/apps/lxc/lib/`。
+
 ## 源码版本
 
 全部源码只在 GitHub Actions 临时目录下载并校验 SHA256：
@@ -25,20 +27,21 @@
 | dbus | 1.12.26 | 仅构建期依赖 | `https://dbus.freedesktop.org/releases/dbus/dbus-1.12.26.tar.gz` | `8fb4917f5a253d7f9dd928419f5d85726616f92327c6ccc78ec07fb8a0a39f44` |
 | expat | 2.2.10 | dbus 构建期依赖 | `https://github.com/libexpat/libexpat/releases/download/R_2_2_10/expat-2.2.10.tar.bz2` | `b2c160f1b60e92da69de8e12333096aeb0c3bf692d41c60794de278af72135a5` |
 | OpenSSL | 1.1.1k | 仅构建期依赖 | `https://www.openssl.org/source/old/1.1.1/openssl-1.1.1k.tar.gz` | `892a0875b9872acd04a9fde79b1f943075d5ea162415de3047c327df33fbaee5` |
+| libseccomp | 2.5.5 | LXC seccomp 支持 | `https://github.com/seccomp/libseccomp/releases/download/v2.5.5/libseccomp-2.5.5.tar.gz` | `248a2c8a4d9b9858aa6baf52712c34afefcf9c9e94b76dce02c1c9aa25fb3375` |
 
-libcap、dbus、expat、OpenSSL 仅安装到私有 staging 目录用于 LXC 交叉编译/链接，不进入最终 tar.gz，也不修改 Buildroot sysroot。
+libcap、dbus、expat、OpenSSL 仅安装到私有 staging 目录用于 LXC 交叉编译/链接，不进入最终 tar.gz，也不修改 Buildroot sysroot。libseccomp 也先在私有 staging 目录构建；因目标系统没有 `libseccomp.so.2`，其运行时共享库会复制到最终产物的 `lib/` 中。
 
 ## 工作流和 tag
 
 workflow 为 `.github/workflows/lxc-release.yml`，tag 前缀 `lxc-v*`，当前版本：
 
 ```text
-lxc-v6.0.6-1
+lxc-v6.0.6-2
 ```
 
 ```sh
-git tag lxc-v6.0.6-1
-git push origin lxc-v6.0.6-1
+git tag lxc-v6.0.6-2
+git push origin lxc-v6.0.6-2
 ```
 
 触发规则：
@@ -65,6 +68,7 @@ lxcpath=/opt/upt/apps/lxc/var/lib/lxc
 
 - `tools=true`、`tools-multicall=true`、`commands=true`
 - `capabilities=true`（libcap）
+- `seccomp=true`（使用 libseccomp 2.5.5 构建，运行时 `libseccomp.so.2` 随包放在 `lib/`）
 - `dbus=true`（链接目标系统 dbus 1.12.26）
 - `openssl=true`（链接目标系统 OpenSSL 1.1.1k）
 - `install-state-dirs=true`
@@ -73,7 +77,6 @@ lxcpath=/opt/upt/apps/lxc/var/lib/lxc
 
 禁用的选项：
 
-- `seccomp=false`（不依赖 libseccomp）
 - `selinux=false`（不依赖 libselinux）
 - `apparmor=false`
 - `pam-cgroup=false`（不构建 libpam-cgfs）
@@ -93,7 +96,7 @@ tar.gz 顶层目录直接对应 `/opt/upt/apps/lxc`：
 ```text
 bin/               lxc-* 工具、multicall lxc、lxc-checkconfig、lxc-update-config、lxc-usernsexec
 sbin/              init.lxc（以及构建成功时的 init.lxc.static）
-lib/               liblxc.so.1、liblxc.so.1.8.0（不包含 libcap/dbus/openssl/glibc）
+lib/               liblxc.so.1、liblxc.so.1.8.0、libseccomp.so.2（不包含 libcap/dbus/openssl/glibc）
 libexec/lxc/       lxc-monitord、lxc-user-nic（setuid 4755）、hooks
 etc/lxc/           default.conf
 share/lxc/         公共配置、模板、hooks
@@ -109,9 +112,9 @@ var/log/lxc/       日志目录
 从 GitHub Release 下载 tar.gz 和 `SHA256SUMS` 后：
 
 ```sh
-grep ' lxc-6.0.6-1-armv7a-softfloat.tar.gz$' SHA256SUMS | sha256sum -c -
+grep ' lxc-6.0.6-2-armv7a-softfloat.tar.gz$' SHA256SUMS | sha256sum -c -
 mkdir -p /opt/upt/apps/lxc
-tar -xzf lxc-6.0.6-1-armv7a-softfloat.tar.gz -C /opt/upt/apps/lxc
+tar -xzf lxc-6.0.6-2-armv7a-softfloat.tar.gz -C /opt/upt/apps/lxc
 ```
 
 安装后静态检查：

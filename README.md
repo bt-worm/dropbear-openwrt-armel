@@ -7,7 +7,7 @@
 - **openssh-sftp-server**：见 [README-openssh-sftp-server.md](README-openssh-sftp-server.md)，workflow 为 `.github/workflows/openssh-sftp-server-release.yml`，tag 使用 `openssh-sftp-server-v*`（例如 `openssh-sftp-server-v10.6p2-2`）
 - **BusyBox**：见 [README-busybox.md](README-busybox.md)，workflow 为 `.github/workflows/busybox-release.yml`，tag 使用 `busybox-v*`（例如 `busybox-v1.38.0-3`）
 - **opkg**：见 [README-opkg.md](README-opkg.md)，workflow 为 `.github/workflows/opkg-release.yml`，tag 使用 `opkg-v*`（例如 `opkg-v0.1.8-1`）
-- **LXC**：见 [README-lxc.md](README-lxc.md)，workflow 为 `.github/workflows/lxc-release.yml`，tag 使用 `lxc-v*`（例如 `lxc-v6.0.6-1`）；目标环境不是 OpenWrt，产物为部署到 `/opt/upt/apps/lxc` 的 tar.gz，不生成 ipk
+- **LXC**：见 [README-lxc.md](README-lxc.md)，workflow 为 `.github/workflows/lxc-release.yml`，tag 使用 `lxc-v*`（例如 `lxc-v6.0.6-2`）；目标环境不是 OpenWrt，产物为部署到 `/opt/upt/apps/lxc` 的 tar.gz，不生成 ipk
 - **D-Bus launch helper**：见 [README-dbus-helper.md](README-dbus-helper.md)，workflow 为 `.github/workflows/dbus-helper-release.yml`，tag 使用 `dbus-helper-v*`（例如 `dbus-helper-v1.12.26-1`）；构建与 TY4 宿主匹配的 `dbus-daemon-launch-helper`，提供静态和动态链接两个版本
 - **ext4 userspace tools**：见 [README-ext4fs.md](README-ext4fs.md)，workflow 为 `.github/workflows/ext4fs-release.yml`，tag 使用 `ext4fs-v*`（例如 `ext4fs-v1.47.4-1`）；利用 TY4 内核内置 FUSE 动态链接构建 `fuse2fs` 和 e2fsprogs 工具集，安装到 `/opt/upt/apps/ext4fs`
 
